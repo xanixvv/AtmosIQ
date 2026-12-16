@@ -1,0 +1,787 @@
+========== MAIN.PY ==========
+
+import joblib
+import requests
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from app.services.analytics import build_daily_summaries
+from app.config import API_KEY, MODEL_PATH, ALLOWED_ORIGINS
+from app.services.air_quality import get_stations, fetch_all_latest
+from datetime import date, timedelta, datetime
+from zoneinfo import ZoneInfo
+from app.services.aqi import (
+    calculate_sub_index,
+    get_aqi_category,
+)
+from app.services.history import fetch_station_history
+from app.services.ml_intelligence import (
+    get_model_status,
+    get_model_performance,
+    get_experiment_inventory,
+)
+
+app = FastAPI(
+    title="AtmosIQ API",
+    description="AtmosIQ atmospheric intelligence backend",
+    version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+pm10_model = None
+
+try:
+    if MODEL_PATH.exists():
+        pm10_model = joblib.load(MODEL_PATH)
+        print("PM10 forecasting model loaded successfully.")
+    else:
+        print("PM10 model file not found.")
+except Exception as error:
+    print("Model loading failed:", error)
+
+
+@app.get("/")
+def root():
+    return {
+        "name": "AtmosIQ API",
+        "message": "AtmosIQ backend is running.",
+        "docs": "/docs",
+    }
+
+
+@app.get("/api/health")
+def health():
+    return {
+        "status": "healthy",
+        "service": "AtmosIQ API",
+        "xkdr_configured": bool(API_KEY),
+        "pm10_model_loaded": pm10_model is not None,
+    }
+
+
+@app.get("/api/stations")
+def stations():
+    try:
+        station_list = get_stations()
+        return {
+            "count": len(station_list),
+            "stations": station_list,
+        }
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to load station information.",
+        )
+
+
+@app.get("/api/air-quality/latest")
+def latest_air_quality(
+    city: str | None = Query(default=None),
+    force_refresh: bool = Query(default=False),
+):
+    if not API_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="XKDR API key is not configured.",
+        )
+
+    try:
+        data = fetch_all_latest(force_refresh=force_refresh)
+
+        if city:
+            matches = [
+                station
+                for station in data["stations"]
+                if station["city"].lower() == city.lower()
+            ]
+
+            if not matches:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"City not found: {city}",
+                )
+
+            return {
+                **data,
+                "stations": matches,
+                "count": len(matches),
+            }
+
+        return data
+
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to retrieve air-quality data.",
+        )
+
+
+@app.get("/api/forecast")
+def forecast(
+    station_id: str = Query(...),
+    pollutant: str = Query(...),
+):
+    pollutant = pollutant.upper()
+
+    if pollutant not in ["PM10", "PM2.5"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Supported pollutants are PM10 and PM2.5.",
+        )
+
+    valid_ids = {
+        station["station_id"] for station in get_stations()
+    }
+
+    if station_id not in valid_ids:
+        raise HTTPException(
+            status_code=404,
+            detail="Unknown monitoring station.",
+        )
+
+    return {
+        "status": "not_ready",
+        "station_id": station_id,
+        "pollutant": pollutant,
+        "horizon_hours": 48,
+        "message": (
+            "Forecast inference is not enabled yet. "
+            "Recent hourly pollution history and compatible "
+            "weather inputs must first be validated."
+        ),
+    }
+
+
+@app.get("/api/air-quality/history")
+def air_quality_history(
+    station_id: str = Query(...),
+    pollutant: str = Query(...),
+    start: date = Query(...),
+    end: date = Query(...),
+):
+    pollutant = pollutant.upper()
+
+    if pollutant not in ["PM10", "PM2.5"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Supported pollutants are PM10 and PM2.5.",
+        )
+
+    if end < start:
+        raise HTTPException(
+            status_code=400,
+            detail="End date must not be before start date.",
+        )
+
+    if (end - start).days > 90:
+        raise HTTPException(
+            status_code=400,
+            detail="Maximum historical query range is 90 days.",
+        )
+
+    if end > date.today():
+        raise HTTPException(
+            status_code=400,
+            detail="End date cannot be in the future.",
+        )
+
+    stations = get_stations()
+
+    station = next(
+        (
+            item for item in stations
+            if item["station_id"] == station_id
+        ),
+        None,
+    )
+
+    if station is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Unknown monitoring station.",
+        )
+
+    try:
+        observations = fetch_station_history(
+            station_id=station_id,
+            pollutant=pollutant,
+            start_date=start,
+            end_date=end,
+        )
+
+        return {
+            "source": "XKDR",
+            "retrieved_at": datetime.now(
+                ZoneInfo("Asia/Kolkata")
+            ).isoformat(),
+            "station": station,
+            "pollutant": pollutant,
+            "unit": "µg/m³",
+            "requested_period": {
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+            },
+            "count": len(observations),
+            "observations": observations,
+        }
+
+    except requests.RequestException:
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to retrieve historical data from XKDR.",
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to process historical observations.",
+        )
+
+
+@app.get("/api/air-quality/daily")
+def daily_air_quality(
+    station_id: str = Query(...),
+    start: date = Query(...),
+    end: date = Query(...),
+):
+    if end < start:
+        raise HTTPException(
+            status_code=400,
+            detail="End date must not be before start date.",
+        )
+
+    if (end - start).days > 90:
+        raise HTTPException(
+            status_code=400,
+            detail="Maximum query range is 90 days.",
+        )
+
+    today_ist = datetime.now(
+        ZoneInfo("Asia/Kolkata")
+    ).date()
+
+    if end > today_ist:
+        raise HTTPException(
+            status_code=400,
+            detail="End date cannot be in the future.",
+        )
+
+    stations = get_stations()
+
+    station = next(
+        (
+            item for item in stations
+            if item["station_id"] == station_id
+        ),
+        None,
+    )
+
+    if station is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Unknown monitoring station.",
+        )
+
+    try:
+        pm25 = fetch_station_history(
+            station_id, "PM2.5", start, end
+        )
+
+        pm10 = fetch_station_history(
+            station_id, "PM10", start, end
+        )
+
+        summaries = build_daily_summaries(
+            pm25,
+            pm10,
+            start,
+            end,
+        )
+
+        return {
+            "source": "XKDR",
+            "retrieved_at": datetime.now(
+                ZoneInfo("Asia/Kolkata")
+            ).isoformat(),
+            "station": station,
+            "unit": "µg/m³",
+            "requested_period": {
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+            },
+            "days": len(summaries),
+            "daily_summaries": summaries,
+            "note": (
+                "Daily statistics are calculated from "
+                "available hourly observations. "
+                "They are pollutant concentrations, not AQI."
+            ),
+        }
+
+    except requests.RequestException:
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to retrieve data from XKDR.",
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to calculate daily summaries.",
+        )
+
+
+@app.get("/api/air-quality/aqi")
+def air_quality_aqi(
+    station_id: str = Query(...),
+    start: date = Query(...),
+    end: date = Query(...),
+):
+    if end < start:
+        raise HTTPException(
+            status_code=400,
+            detail="End date must not be before start date.",
+        )
+
+    if (end - start).days > 90:
+        raise HTTPException(
+            status_code=400,
+            detail="Maximum query range is 90 days.",
+        )
+
+    today_ist = datetime.now(
+        ZoneInfo("Asia/Kolkata")
+    ).date()
+
+    if end > today_ist:
+        raise HTTPException(
+            status_code=400,
+            detail="End date cannot be in the future.",
+        )
+
+    stations = get_stations()
+
+    station = next(
+        (
+            item for item in stations
+            if item["station_id"] == station_id
+        ),
+        None,
+    )
+
+    if station is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Unknown monitoring station.",
+        )
+
+    try:
+        pm25 = fetch_station_history(
+            station_id, "PM2.5", start, end
+        )
+        pm10 = fetch_station_history(
+            station_id, "PM10", start, end
+        )
+
+        summaries = build_daily_summaries(
+            pm25, pm10, start, end
+        )
+
+        results = []
+
+        for day in summaries:
+            pollutant_indices = {}
+
+            for pollutant in ["PM2.5", "PM10"]:
+                data = day[pollutant]
+
+                if data["valid_hours"] < 16:
+                    pollutant_indices[pollutant] = {
+                        "sub_index": None,
+                        "status": "insufficient_data",
+                        "valid_hours": data["valid_hours"],
+                    }
+                    continue
+
+                value = data["average"]
+
+                sub_index = calculate_sub_index(
+                    pollutant, value
+                )
+
+                pollutant_indices[pollutant] = {
+                    "average_concentration": value,
+                    "sub_index": sub_index,
+                    "category": get_aqi_category(
+                        sub_index
+                    ),
+                    "valid_hours": data["valid_hours"],
+                    "freshness": data["freshness"],
+                }
+
+            results.append({
+                "date": day["date"],
+                "pollutant_sub_indices": pollutant_indices,
+                "overall_aqi": None,
+                "overall_aqi_status": (
+                    "insufficient_pollutant_coverage"
+                ),
+            })
+
+        return {
+            "source": "XKDR",
+            "station": station,
+            "unit": "µg/m³",
+            "methodology": "CPCB India AQI",
+            "requested_period": {
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+            },
+            "days": len(results),
+            "results": results,
+            "note": (
+                "Individual PM2.5 and PM10 sub-indices "
+                "are calculated where at least 16 hourly "
+                "observations are available. Overall AQI "
+                "is not reported because three pollutants "
+                "are required, including at least one "
+                "particulate pollutant."
+            ),
+        }
+
+    except requests.RequestException:
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to retrieve data from XKDR.",
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to calculate AQI.",
+        )
+
+@app.get("/api/models/status")
+def models_status():
+    return get_model_status(
+        pm10_model_loaded=pm10_model is not None
+    )
+
+
+@app.get("/api/models/performance")
+def models_performance():
+    return get_model_performance()
+
+
+@app.get("/api/models/experiments")
+def models_experiments():
+    return get_experiment_inventory()
+========== AIR QUALITY SERVICE ==========
+
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from concurrent.futures import ThreadPoolExecutor
+from io import StringIO
+import time
+
+import pandas as pd
+import requests
+
+from app.config import (
+    API_KEY,
+    XKDR_BASE_URL,
+    STATION_FILE,
+    FRESH_HOURS,
+    DELAYED_HOURS,
+)
+
+IST = ZoneInfo("Asia/Kolkata")
+POLLUTANTS = ["PM2.5", "PM10"]
+
+CACHE = {"data": None, "expires_at": 0}
+CACHE_DURATION = 300
+
+
+def get_stations():
+    if not STATION_FILE.exists():
+        raise FileNotFoundError("Station coordinates file is missing.")
+
+    df = pd.read_csv(STATION_FILE)
+    stations = []
+
+    for _, row in df.iterrows():
+        stations.append({
+            "station_id": str(row["station_id"]),
+            "station_name": str(row["station_name"]),
+            "city": str(row["city_name"]),
+            "state": str(row["state_name"]),
+            "latitude": float(row["latitude"]),
+            "longitude": float(row["longitude"]),
+        })
+
+    return stations
+
+
+def classify_freshness(timestamp):
+    now = datetime.now(IST)
+
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=IST)
+    else:
+        timestamp = timestamp.astimezone(IST)
+
+    age_hours = (now - timestamp).total_seconds() / 3600
+
+    if age_hours < 0:
+        return "unknown"
+    if age_hours <= FRESH_HOURS:
+        return "fresh"
+    if age_hours <= DELAYED_HOURS:
+        return "delayed"
+
+    return "stale"
+
+
+def fetch_station_pollutant(station_id, pollutant):
+    if not API_KEY:
+        raise RuntimeError("XKDR API key is not configured.")
+
+    now = datetime.now(IST)
+
+    params = {
+        "station": station_id,
+        "parameter": pollutant,
+        "start": (now - timedelta(days=45)).strftime("%Y-%m-%d"),
+        "end": (now + timedelta(days=1)).strftime("%Y-%m-%d"),
+        "agg": "hourly",
+        "format": "csv",
+    }
+
+    response = requests.get(
+        f"{XKDR_BASE_URL}/measurements",
+        headers={"Authorization": f"Bearer {API_KEY}"},
+        params=params,
+        timeout=35,
+    )
+    response.raise_for_status()
+
+    if not response.text.strip():
+        return None
+
+    df = pd.read_csv(StringIO(response.text))
+
+    if df.empty or not {"period_start", "mean"}.issubset(df.columns):
+        return None
+
+    df["period_start"] = pd.to_datetime(
+        df["period_start"], errors="coerce"
+    )
+    df["mean"] = pd.to_numeric(df["mean"], errors="coerce")
+    df = df.dropna(subset=["period_start", "mean"])
+
+    if df.empty:
+        return None
+
+    latest = df.sort_values("period_start").iloc[-1]
+    timestamp = latest["period_start"].to_pydatetime()
+
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=IST)
+
+    return {
+        "pollutant": pollutant,
+        "value": float(latest["mean"]),
+        "unit": "µg/m³",
+        "observed_at": timestamp.isoformat(),
+        "freshness": classify_freshness(timestamp),
+        "records_returned": int(len(df)),
+        "source": "XKDR",
+    }
+
+
+def fetch_all_latest(force_refresh=False):
+    if (
+        not force_refresh
+        and CACHE["data"] is not None
+        and time.time() < CACHE["expires_at"]
+    ):
+        return CACHE["data"]
+
+    stations = get_stations()
+
+    def fetch_one(item):
+        station, pollutant = item
+        try:
+            return fetch_station_pollutant(
+                station["station_id"], pollutant
+            )
+        except Exception:
+            return {
+                "pollutant": pollutant,
+                "error": "Unable to retrieve this observation.",
+                "value": None,
+                "source": "XKDR",
+            }
+
+    tasks = [
+        (station, pollutant)
+        for station in stations
+        for pollutant in POLLUTANTS
+    ]
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        observations = list(executor.map(fetch_one, tasks))
+
+    results = []
+
+    for index, station in enumerate(stations):
+        start = index * len(POLLUTANTS)
+        station_observations = {
+            pollutant: observations[start + offset]
+            for offset, pollutant in enumerate(POLLUTANTS)
+        }
+
+        results.append({
+            **station,
+            "observations": station_observations,
+        })
+
+    result = {
+        "source": "XKDR",
+        "retrieved_at": datetime.now(IST).isoformat(),
+        "stations": results,
+        "count": len(results),
+    }
+
+    CACHE["data"] = result
+    CACHE["expires_at"] = time.time() + CACHE_DURATION
+
+    return result
+========== HISTORY SERVICE ==========
+
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+from io import StringIO
+
+import pandas as pd
+import requests
+
+from app.config import API_KEY, XKDR_BASE_URL
+from app.services.air_quality import classify_freshness
+
+IST = ZoneInfo("Asia/Kolkata")
+SUPPORTED_POLLUTANTS = {"PM2.5", "PM10"}
+
+
+def fetch_station_history(
+    station_id: str,
+    pollutant: str,
+    start_date: date,
+    end_date: date,
+):
+    """Retrieve hourly historical observations from XKDR."""
+
+    if not API_KEY:
+        raise RuntimeError("XKDR API key is not configured.")
+
+    pollutant = pollutant.upper()
+
+    if pollutant not in SUPPORTED_POLLUTANTS:
+        raise ValueError("Unsupported pollutant.")
+
+    params = {
+        "station": station_id,
+        "parameter": pollutant,
+        "start": start_date.isoformat(),
+        "end": end_date.isoformat(),
+        "agg": "hourly",
+        "format": "csv",
+    }
+
+    response = requests.get(
+        f"{XKDR_BASE_URL}/measurements",
+        headers={"Authorization": f"Bearer {API_KEY}"},
+        params=params,
+        timeout=45,
+    )
+    response.raise_for_status()
+
+    if not response.text.strip():
+        return []
+
+    df = pd.read_csv(StringIO(response.text))
+
+    required_columns = {"period_start", "mean"}
+
+    if not required_columns.issubset(df.columns):
+        raise ValueError("Unexpected XKDR response format.")
+
+    df["period_start"] = pd.to_datetime(
+        df["period_start"], errors="coerce"
+    )
+    df["mean"] = pd.to_numeric(
+        df["mean"], errors="coerce"
+    )
+
+    df = df.dropna(subset=["period_start", "mean"])
+    df = df.sort_values("period_start")
+    df = df.drop_duplicates(
+        subset=["period_start"], keep="last"
+    )
+
+    observations = []
+
+    for _, row in df.iterrows():
+        timestamp = row["period_start"].to_pydatetime()
+
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=IST)
+        else:
+            timestamp = timestamp.astimezone(IST)
+
+        observations.append({
+            "observed_at": timestamp.isoformat(),
+            "value": float(row["mean"]),
+            "unit": "µg/m³",
+            "freshness": classify_freshness(timestamp),
+        })
+
+    return observations
+========== CONFIG ==========
+
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+# Backend directory
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+# Load API key from backend/.env
+load_dotenv(BACKEND_DIR / ".env")
+
+# XKDR API configuration
+API_KEY = os.getenv("XKDR_API_KEY")
+XKDR_BASE_URL = "https://airquality.xkdr.org/v1"
+
+# Model and station data paths
+MODEL_PATH = BACKEND_DIR / "models" / "weather_xgboost_pm10.joblib"
+STATION_FILE = BACKEND_DIR / "data" / "selected_station_coordinates.csv"
+
+# Data freshness thresholds (hours)
+FRESH_HOURS = 6
+DELAYED_HOURS = 24
+
+# Next.js frontend addresses
+ALLOWED_ORIGINS = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+]
+========== TEST FILES ==========
+test_analytics.py
+test_aqi.py
+test_ml_intelligence.py

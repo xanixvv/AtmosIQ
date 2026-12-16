@@ -11,6 +11,8 @@ load_dotenv(BACKEND_DIR / ".env")
 
 # XKDR API configuration
 API_KEY = os.getenv("XKDR_API_KEY")
+FIRMS_MAP_KEY = os.getenv("FIRMS_MAP_KEY")
+FIRMS_BASE_URL = "https://firms.modaps.eosdis.nasa.gov/api"
 XKDR_BASE_URL = "https://airquality.xkdr.org/v1"
 
 # Model and station data paths
