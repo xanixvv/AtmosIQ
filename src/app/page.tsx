@@ -486,11 +486,8 @@ export default function Home() {
         {/* TOP INFORMATION */}
         <div className="overline-row">
           <div className="crumb">
-            <span>ATMOSIQ</span>
             <ChevronRight size={12} />
-            INDIA / OVERVIEW
           </div>
-
           <div className="snapshot">
             <Clock3 size={12} />
             DATA RETRIEVED · {formatTime(newestObservation?.observed_at)}
@@ -524,19 +521,11 @@ export default function Home() {
                 Explore air quality
                 <ArrowUpRight size={17} />
               </a>
-
-              <span className="hero-index">
-                ATMOSIQ / INDIA NETWORK / 001
-              </span>
             </div>
           </div>
 
           {/* HERO STATUS */}
           <div className="hero-visual">
-            <div className="visual-topline">
-              <span>01 — NETWORK STATUS</span>
-              <span>INDIA / XKDR</span>
-            </div>
 
             <div className="aqi-orbit">
               <div className="orbit orbit-one" />
@@ -750,8 +739,6 @@ export default function Home() {
                   </span>
                   <h3>PM2.5 historical trend</h3>
                 </div>
-
-                <span className="tiny-index">FIG. 01</span>
               </div>
 
               <div className="trend-number">

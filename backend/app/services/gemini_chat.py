@@ -316,12 +316,53 @@ def needs_firewatch(message: str) -> bool:
     )
 
 
+
+CITY_NAMES = (
+    "delhi",
+    "bengaluru",
+    "bangalore",
+    "mumbai",
+    "chennai",
+    "hyderabad",
+    "kolkata",
+)
+
+COMPARISON_KEYWORDS = (
+    "compare",
+    "comparison",
+    "versus",
+    "vs",
+    "better air",
+    "worse air",
+    "difference between",
+)
+
+
+def needs_city_comparison(message: str) -> bool:
+    message_lower = normalize_message(message)
+
+    has_comparison = any(
+        keyword in message_lower
+        for keyword in COMPARISON_KEYWORDS
+    )
+
+    cities_mentioned = sum(
+        city in message_lower
+        for city in CITY_NAMES
+    )
+
+    return has_comparison and cities_mentioned >= 2
+
+
 def needs_air_quality(message: str) -> bool:
     message_lower = normalize_message(message)
 
-    return any(
-        keyword in message_lower
-        for keyword in AIR_QUALITY_KEYWORDS
+    return (
+        any(
+            keyword in message_lower
+            for keyword in AIR_QUALITY_KEYWORDS
+        )
+        or needs_city_comparison(message)
     )
 
 

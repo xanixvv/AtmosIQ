@@ -144,7 +144,9 @@ export default function Header({
                   }`}
                   aria-expanded={isOpen}
                   aria-haspopup="true"
-                  onClick={() => toggleMenu(menu)}
+                  onClick={() => {
+                    if (mobileOpen) toggleMenu(menu);
+                  }}
                   onFocus={() => setActiveMenu(menu)}
                 >
                   {menu}
@@ -182,7 +184,7 @@ export default function Header({
             className={`nav-link ${active === "About" ? "selected" : ""}`}
             onClick={() => navigate("About")}
           >
-            About
+          Research
           </button>
         </nav>
 

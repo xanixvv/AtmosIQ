@@ -1,7 +1,10 @@
 
-from datetime import date, datetime
-from zoneinfo import ZoneInfo
+import logging
+import time
+
+from datetime import date
 from io import StringIO
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
@@ -9,8 +12,17 @@ import requests
 from app.config import API_KEY, XKDR_BASE_URL
 from app.services.air_quality import classify_freshness
 
+
+logger = logging.getLogger("atmosiq.history")
+
 IST = ZoneInfo("Asia/Kolkata")
+
 SUPPORTED_POLLUTANTS = {"PM2.5", "PM10"}
+
+MAX_RETRIES = 3
+REQUEST_TIMEOUT = 45
+
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 
 def fetch_station_history(
@@ -27,7 +39,14 @@ def fetch_station_history(
     pollutant = pollutant.upper()
 
     if pollutant not in SUPPORTED_POLLUTANTS:
-        raise ValueError("Unsupported pollutant.")
+        raise ValueError(
+            f"Unsupported pollutant: {pollutant}"
+        )
+
+    if start_date > end_date:
+        raise ValueError(
+            "History start date cannot be after end date."
+        )
 
     params = {
         "station": station_id,
@@ -38,40 +57,130 @@ def fetch_station_history(
         "format": "csv",
     }
 
-    response = requests.get(
-        f"{XKDR_BASE_URL}/measurements",
-        headers={"Authorization": f"Bearer {API_KEY}"},
-        params=params,
-        timeout=45,
-    )
-    try:
-        response.raise_for_status()
-    except requests.HTTPError:
-        print("XKDR STATUS:", response.status_code)
-        print("XKDR RESPONSE:", response.text[:1000])
-        raise
+    url = f"{XKDR_BASE_URL.rstrip('/')}/measurements"
+
+    response = None
+
+    # Retry temporary provider and network failures.
+    for attempt in range(1, MAX_RETRIES + 1):
+        try:
+            response = requests.get(
+                url,
+                headers={
+                    "Authorization": f"Bearer {API_KEY}"
+                },
+                params=params,
+                timeout=REQUEST_TIMEOUT,
+            )
+
+            if (
+                response.status_code in RETRYABLE_STATUS_CODES
+                and attempt < MAX_RETRIES
+            ):
+                logger.warning(
+                    "XKDR temporary HTTP error: "
+                    "station=%s pollutant=%s status=%s "
+                    "attempt=%s/%s",
+                    station_id,
+                    pollutant,
+                    response.status_code,
+                    attempt,
+                    MAX_RETRIES,
+                )
+
+                time.sleep(2 ** attempt)
+                continue
+
+            response.raise_for_status()
+            break
+
+        except requests.RequestException as exc:
+            if attempt >= MAX_RETRIES:
+                logger.exception(
+                    "XKDR history request failed after retries: "
+                    "station=%s pollutant=%s",
+                    station_id,
+                    pollutant,
+                )
+                raise
+
+            logger.warning(
+                "XKDR request failed; retrying: "
+                "station=%s pollutant=%s attempt=%s/%s error=%s",
+                station_id,
+                pollutant,
+                attempt,
+                MAX_RETRIES,
+                exc,
+            )
+
+            time.sleep(2 ** attempt)
+
+    if response is None:
+        raise RuntimeError(
+            "XKDR did not return a response."
+        )
 
     if not response.text.strip():
+        logger.info(
+            "XKDR returned empty history: "
+            "station=%s pollutant=%s",
+            station_id,
+            pollutant,
+        )
         return []
 
-    df = pd.read_csv(StringIO(response.text))
+    try:
+        df = pd.read_csv(StringIO(response.text))
+    except pd.errors.EmptyDataError:
+        logger.warning(
+            "XKDR returned an empty CSV: "
+            "station=%s pollutant=%s",
+            station_id,
+            pollutant,
+        )
+        return []
+    except Exception:
+        logger.exception(
+            "Could not parse XKDR CSV: "
+            "station=%s pollutant=%s",
+            station_id,
+            pollutant,
+        )
+        raise
 
     required_columns = {"period_start", "mean"}
 
     if not required_columns.issubset(df.columns):
-        raise ValueError("Unexpected XKDR response format.")
+        logger.error(
+            "Unexpected XKDR CSV format. "
+            "Expected columns=%s received columns=%s",
+            required_columns,
+            list(df.columns),
+        )
+        raise ValueError(
+            "Unexpected XKDR response format."
+        )
 
     df["period_start"] = pd.to_datetime(
-        df["period_start"], errors="coerce"
-    )
-    df["mean"] = pd.to_numeric(
-        df["mean"], errors="coerce"
+        df["period_start"],
+        errors="coerce",
     )
 
-    df = df.dropna(subset=["period_start", "mean"])
+    df["mean"] = pd.to_numeric(
+        df["mean"],
+        errors="coerce",
+    )
+
+    df = df.dropna(
+        subset=["period_start", "mean"]
+    )
+
     df = df.sort_values("period_start")
+
     df = df.drop_duplicates(
-        subset=["period_start"], keep="last"
+        subset=["period_start"],
+        keep="last",
     )
 
     observations = []
@@ -90,5 +199,13 @@ def fetch_station_history(
             "unit": "µg/m³",
             "freshness": classify_freshness(timestamp),
         })
+
+    logger.info(
+        "XKDR history retrieved: "
+        "station=%s pollutant=%s observations=%s",
+        station_id,
+        pollutant,
+        len(observations),
+    )
 
     return observations
