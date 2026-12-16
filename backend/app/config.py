@@ -9,6 +9,8 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 # Load API key from backend/.env
 load_dotenv(BACKEND_DIR / ".env")
 
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 # XKDR API configuration
 API_KEY = os.getenv("XKDR_API_KEY")
 FIRMS_MAP_KEY = os.getenv("FIRMS_MAP_KEY")

@@ -29,7 +29,8 @@ from app.services.forecasting import (
 
 from app.services.weather import fetch_weather_for_timestamp
 from app.services.firewatch import fetch_fire_detections
-
+from pydantic import BaseModel, Field
+from app.services.gemini_chat import generate_atmosiq_reply
 
 # --------------------------------------------------
 # LOGGING
@@ -45,6 +46,9 @@ logger = logging.getLogger("atmosiq")
 # --------------------------------------------------
 
 IST = ZoneInfo("Asia/Kolkata")
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=1000)
 
 app = FastAPI(
     title="AtmosIQ API",
@@ -895,4 +899,34 @@ def firewatch_clusters(
         raise HTTPException(
             status_code=400,
             detail=str(error),
+        )
+# --------------------------------------------------
+# ATMOSIQ AI CHAT
+# --------------------------------------------------
+
+@app.post("/api/chat")
+def atmosiq_chat(request: ChatRequest):
+    message = request.message.strip()
+
+    if not message:
+        raise HTTPException(
+            status_code=400,
+            detail="Message cannot be empty.",
+        )
+
+    try:
+        return generate_atmosiq_reply(message)
+
+    except RuntimeError as error:
+        error_message = str(error)
+
+        if "not configured" in error_message:
+            raise HTTPException(
+                status_code=503,
+                detail="AtmosIQ AI is not configured.",
+            )
+
+        raise HTTPException(
+            status_code=502,
+            detail="AtmosIQ AI could not generate a response.",
         )
