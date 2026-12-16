@@ -361,11 +361,19 @@ def cluster_hotspots(detections, cluster_radius_km=5.0):
 
         for item in members:
             try:
-                value = float(item.get("frp"))
-                if value >= 0:
-                    frp_values.append(value)
+                raw_value = item.get("frp_mw")
+
+                if raw_value is None:
+                    raw_value = item.get("frp")
+
+                if raw_value is not None:
+                    value = float(raw_value)
+
+                    if value >= 0:
+                        frp_values.append(value)
+
             except (TypeError, ValueError):
-                pass
+                continue
 
         times = [
             item["_time"]

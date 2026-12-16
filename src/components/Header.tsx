@@ -3,8 +3,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  Activity, ArrowUpRight, ChevronDown, Flame, Gauge,
-  Layers3, Map, Moon, Radio, Satellite, Sun, Wind, Menu, X
+  ChevronDown,
+  Moon,
+  Sun,
+  Menu,
+  X,
 } from "lucide-react";
 import { useSharedTheme } from "@/components/ThemeProvider";
 
@@ -12,14 +15,38 @@ type MenuName = "Monitor" | "Explore";
 
 const navigation = {
   Monitor: [
-    { title: "Live Air Quality", description: "Explore current AQI conditions", label: "Live air", icon: Wind },
-    { title: "India Air Map", description: "Air quality across regions", label: "Overview", icon: Map },
-    { title: "Station Network", description: "Explore monitoring stations", label: "Overview", icon: Radio },
+    {
+      title: "Live Air Quality",
+      description: "Station readings and conditions",
+      label: "Live air",
+    },
+    {
+      title: "India Air Map",
+      description: "Explore monitoring locations",
+      label: "Overview",
+    },
+    {
+      title: "Station Network",
+      description: "View the monitoring network",
+      label: "Station Network",
+    },
   ],
   Explore: [
-    { title: "48-Hour Forecast", description: "See what's coming", label: "Forecast", icon: Activity },
-    { title: "FireWatch", description: "Satellite-based fire observations", label: "FireWatch", icon: Flame },
-    { title: "Source Intelligence", description: "Signals worth watching", label: "Intelligence", icon: Layers3 },
+    {
+      title: "48-Hour Forecast",
+      description: "Forecast models and availability",
+      label: "Forecast",
+    },
+    {
+      title: "FireWatch",
+      description: "Satellite thermal anomalies",
+      label: "FireWatch",
+    },
+    {
+      title: "Source Intelligence",
+      description: "Explore environmental signals",
+      label: "Intelligence",
+    },
   ],
 };
 
@@ -69,22 +96,21 @@ export default function Header({
   }
 
   function toggleMenu(menu: MenuName) {
-    setActiveMenu(current => current === menu ? null : menu);
+    setActiveMenu((current) => current === menu ? null : menu);
   }
 
   return (
     <header className="atmos-header" ref={headerRef}>
       <div className="header-inner">
-
         <button
           className="atmos-logo"
           onClick={() => navigate("Overview")}
           type="button"
+          aria-label="AtmosIQ home"
         >
           <span className="logo-mark">A</span>
           <span>
             Atmos<span className="logo-accent">IQ</span>
-            <small>ENVIRONMENTAL INTELLIGENCE</small>
           </span>
         </button>
 
@@ -92,20 +118,25 @@ export default function Header({
           className={`header-navigation ${mobileOpen ? "nav-open" : ""}`}
           aria-label="Main navigation"
         >
-          {(Object.keys(navigation) as MenuName[]).map(menu => {
+          {(Object.keys(navigation) as MenuName[]).map((menu) => {
             const isOpen = activeMenu === menu;
-            const Icon = menu === "Monitor" ? Gauge : Satellite;
 
             return (
               <div
                 key={menu}
                 className={`nav-dropdown ${isOpen ? "is-open" : ""}`}
+                onMouseEnter={() => {
+                  if (!mobileOpen) setActiveMenu(menu);
+                }}
+                onMouseLeave={() => {
+                  if (!mobileOpen) setActiveMenu(null);
+                }}
               >
                 <button
                   type="button"
                   className={`nav-trigger ${
                     (menu === "Monitor" &&
-                      ["Overview", "Live air"].includes(active)) ||
+                      ["Overview", "Live air", "Station Network"].includes(active)) ||
                     (menu === "Explore" &&
                       ["Forecast", "FireWatch", "Intelligence"].includes(active))
                       ? "selected"
@@ -114,8 +145,8 @@ export default function Header({
                   aria-expanded={isOpen}
                   aria-haspopup="true"
                   onClick={() => toggleMenu(menu)}
+                  onFocus={() => setActiveMenu(menu)}
                 >
-                  <Icon size={15} />
                   {menu}
                   <ChevronDown
                     size={14}
@@ -124,41 +155,23 @@ export default function Header({
                 </button>
 
                 <div className="dropdown-panel">
-                  <div className="dropdown-eyebrow">
-                    ATMOSIQ / {menu.toUpperCase()}
-                  </div>
-
-                  {navigation[menu].map(item => {
-                    const ItemIcon = item.icon;
-
-                    return (
-                      <button
-                        type="button"
-                        className="dropdown-item"
-                        key={item.title}
-                        onClick={() => navigate(item.label)}
-                      >
-                        <span className="dropdown-item-icon">
-                          <ItemIcon size={17} />
+                  {navigation[menu].map((item) => (
+                    <button
+                      type="button"
+                      className="dropdown-item"
+                      key={item.title}
+                      onClick={() => navigate(item.label)}
+                    >
+                      <span className="dropdown-item-copy">
+                        <span className="dropdown-title">
+                          {item.title}
                         </span>
-
-                        <span className="dropdown-item-copy">
-                          <span className="dropdown-title">
-                            {item.title}
-                          </span>
-                          <span className="dropdown-description">
-                            {item.description}
-                          </span>
+                        <span className="dropdown-description">
+                          {item.description}
                         </span>
-
-                        <ArrowUpRight size={15} />
-                      </button>
-                    );
-                  })}
-
-                  <div className="dropdown-footer">
-                    UNDERSTAND THE AIR. TRACE THE SOURCE.
-                  </div>
+                      </span>
+                    </button>
+                  ))}
                 </div>
               </div>
             );
@@ -166,7 +179,7 @@ export default function Header({
 
           <button
             type="button"
-            className="nav-link"
+            className={`nav-link ${active === "About" ? "selected" : ""}`}
             onClick={() => navigate("About")}
           >
             About
@@ -174,11 +187,6 @@ export default function Header({
         </nav>
 
         <div className="header-actions">
-          <span className="header-meta">
-            <span className="live-indicator" />
-            ATMOSPHERE / INTELLIGENCE
-          </span>
-
           <button
             type="button"
             className="theme-toggle"
@@ -193,7 +201,7 @@ export default function Header({
             type="button"
             className="mobile-toggle"
             onClick={() => {
-              setMobileOpen(current => !current);
+              setMobileOpen((current) => !current);
               setActiveMenu(null);
             }}
             aria-label="Toggle navigation"

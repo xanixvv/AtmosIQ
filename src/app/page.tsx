@@ -2,7 +2,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Header from "@/components/Header";
 
 import {
@@ -12,13 +12,17 @@ import {
   ArrowRight,
   ChevronRight,
   Cloud,
-  Leaf,
   Radio,
   Satellite,
   ShieldCheck,
   Clock3,
   MapPin,
   Eye,
+  Flame,
+  RefreshCw,
+  Database,
+  TrendingUp,
+  Info,
 } from "lucide-react";
 
 import {
@@ -31,6 +35,11 @@ import {
   YAxis,
 } from "recharts";
 
+import {
+  getLatestAirQuality,
+  getFireWatchDetections,
+} from "@/lib/atmosiq-api";
+
 const IndiaMap = dynamic(() => import("@/components/IndiaMap"), {
   ssr: false,
   loading: () => (
@@ -40,53 +49,165 @@ const IndiaMap = dynamic(() => import("@/components/IndiaMap"), {
   ),
 });
 
-const trendData = [
-  { time: "06", aqi: 112 },
-  { time: "08", aqi: 126 },
-  { time: "10", aqi: 119 },
-  { time: "12", aqi: 143 },
-  { time: "14", aqi: 137 },
-  { time: "16", aqi: 158 },
-  { time: "18", aqi: 151 },
-  { time: "20", aqi: 169 },
-  { time: "22", aqi: 155 },
-];
+const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000";
 
-const states = [
-  { name: "Delhi", value: 286, status: "Poor", tone: "red" },
-  { name: "Uttar Pradesh", value: 235, status: "Poor", tone: "red" },
-  { name: "Rajasthan", value: 211, status: "Poor", tone: "orange" },
-  { name: "West Bengal", value: 176, status: "Moderate", tone: "yellow" },
-  { name: "Maharashtra", value: 142, status: "Moderate", tone: "yellow" },
-  { name: "Karnataka", value: 82, status: "Satisfactory", tone: "green" },
-];
+type Observation = {
+  pollutant: string;
+  value: number;
+  unit: string;
+  observed_at: string;
+  freshness: "fresh" | "delayed" | "stale" | "unknown";
+};
 
-const events = [
-  {
-    title: "Elevated particulate matter",
-    place: "Delhi NCR",
-    note: "Illustrative pollution warning",
-    time: "12m",
-    tone: "hot",
-    icon: AlertTriangle,
-  },
-  {
-    title: "Air quality deterioration",
-    place: "Lucknow, Uttar Pradesh",
-    note: "Illustrative forecast warning",
-    time: "34m",
-    tone: "warm",
-    icon: Cloud,
-  },
-  {
-    title: "Atmospheric conditions monitored",
-    place: "Mumbai, Maharashtra",
-    note: "Demonstration monitoring event",
-    time: "1h",
-    tone: "cool",
-    icon: Leaf,
-  },
-];
+type Station = {
+  station_id: string;
+  station_name: string;
+  city: string;
+  state: string;
+  latitude: number;
+  longitude: number;
+  observations: {
+    "PM2.5": Observation | null;
+    PM10: Observation | null;
+  };
+};
+
+type HistoryResponse = {
+  station: {
+    station_id: string;
+    station_name: string;
+  };
+  pollutant: string;
+  unit: string;
+  count: number;
+  observations: {
+    observed_at: string;
+    value: number;
+    freshness: string;
+  }[];
+};
+
+type FireWatchData = {
+  status: string;
+  source: string;
+  retrieved_at: string;
+  period_days: number;
+  detection_count: number;
+  cluster_count: number;
+  detections: {
+    latitude: number;
+    longitude: number;
+    acquired_at: string;
+    satellite: string;
+    confidence: string;
+    frp_mw: number | null;
+    nearest_station?: {
+      station_id: string;
+      station_name: string;
+      city: string;
+    } | null;
+    distance_to_station_km: number | null;
+  }[];
+  interpretation: string;
+};
+
+type ForecastData = {
+  status: string;
+  station_id?: string;
+  pollutant?: string;
+  horizon_hours?: number;
+  reason?: string;
+  message?: string;
+};
+
+type ModelPerformance = {
+  status: string;
+  results?: {
+    pollutant: string;
+    model: string;
+    test_rows: number;
+    MAE: number;
+    RMSE: number;
+    R2: number;
+    WAPE_percent: number;
+    Bias: number;
+  }[];
+  comparisons?: Record<
+    string,
+    {
+      best_by_MAE: string;
+      best_by_RMSE: string;
+      models_evaluated: number;
+      test_rows: number;
+    }
+  >;
+};
+
+type ModelStatus = {
+  deployment?: {
+    deployed_model_count: number;
+    pm10_weather_xgboost_loaded: boolean;
+    forecast_inference_ready: boolean;
+    forecast_readiness_note: string;
+  };
+};
+
+type DashboardData = {
+  stations: Station[];
+  firewatch: FireWatchData | null;
+  history: HistoryResponse | null;
+  forecast: ForecastData | null;
+  performance: ModelPerformance | null;
+  modelStatus: ModelStatus | null;
+};
+
+async function apiGet<T>(endpoint: string): Promise<T> {
+  const response = await fetch(`${API_BASE}${endpoint}`, {
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    throw new Error(`API request failed: ${response.status}`);
+  }
+
+  return response.json() as Promise<T>;
+}
+
+function formatTime(value?: string | null) {
+  if (!value) return "Unavailable";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return "Unavailable";
+
+  return date.toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
+function freshnessLabel(value?: string) {
+  if (!value) return "Unavailable";
+
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function freshnessClass(value?: string) {
+  switch (value) {
+    case "fresh":
+      return "good";
+    case "delayed":
+      return "moderate";
+    case "stale":
+      return "poor";
+    default:
+      return "severe";
+  }
+}
 
 function Metric({
   label,
@@ -119,18 +240,250 @@ function Metric({
 }
 
 export default function Home() {
-  const [period, setPeriod] = useState("24H");
+  const [data, setData] = useState<DashboardData>({
+    stations: [],
+    firewatch: null,
+    history: null,
+    forecast: null,
+    performance: null,
+    modelStatus: null,
+  });
 
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [period, setPeriod] = useState("24H");
+  const [activeNavigation, setActiveNavigation] = useState("Overview");
+  async function loadDashboard(isRefresh = false) {
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
+
+    setError(null);
+
+    try {
+      const results = await Promise.allSettled([
+        getLatestAirQuality(),
+        getFireWatchDetections(1, 100),
+        apiGet<ForecastData>(
+          "/api/forecast?station_id=site_162&pollutant=PM2.5"
+        ),
+        apiGet<ModelPerformance>("/api/models/performance"),
+        apiGet<ModelStatus>("/api/models/status"),
+      ]);
+
+      const latestResult = results[0];
+      const fireResult = results[1];
+
+      const stations =
+        latestResult.status === "fulfilled"
+          ? latestResult.value.stations
+          : [];
+
+      const firewatch =
+        fireResult.status === "fulfilled"
+          ? fireResult.value
+          : null;
+
+      if (latestResult.status === "rejected") {
+        throw new Error("Unable to retrieve XKDR station observations.");
+      }
+
+      // Use the newest available station observation to select
+      // a real historical date for the chart.
+      let history: HistoryResponse | null = null;
+
+      const chartStation = stations.find(
+        (station) => station.station_id === "site_162"
+      ) || stations.find(
+        (station) => station.observations["PM2.5"]
+      );
+
+      const chartObservation =
+        chartStation?.observations["PM2.5"];
+
+      if (chartStation && chartObservation?.observed_at) {
+        const date = chartObservation.observed_at.slice(0, 10);
+
+        try {
+          history = await apiGet<HistoryResponse>(
+            `/api/air-quality/history?station_id=${chartStation.station_id}` +
+            `&pollutant=PM2.5&start=${date}&end=${date}`
+          );
+        } catch {
+          history = null;
+        }
+      }
+
+      setData({
+        stations,
+        firewatch,
+        history,
+        forecast:
+          results[2].status === "fulfilled"
+            ? results[2].value
+            : null,
+        performance:
+          results[3].status === "fulfilled"
+            ? results[3].value
+            : null,
+        modelStatus:
+          results[4].status === "fulfilled"
+            ? results[4].value
+            : null,
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Dashboard data could not be loaded."
+      );
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }
+
+  useEffect(() => {
+    loadDashboard();
+
+    const interval = window.setInterval(() => {
+      loadDashboard(true);
+    }, 5 * 60 * 1000);
+
+    return () => window.clearInterval(interval);
+  }, []);
+
+  const stationsWithPM25 = useMemo(
+    () =>
+      data.stations.filter(
+        (station) => station.observations["PM2.5"] !== null
+      ),
+    [data.stations]
+  );
+
+  const pm25Values = stationsWithPM25
+    .map((station) => station.observations["PM2.5"]!.value);
+
+  const pm10Values = data.stations
+    .filter((station) => station.observations.PM10 !== null)
+    .map((station) => station.observations.PM10!.value);
+
+  const meanPM25 = pm25Values.length
+    ? pm25Values.reduce((a, b) => a + b, 0) / pm25Values.length
+    : null;
+
+  const meanPM10 = pm10Values.length
+    ? pm10Values.reduce((a, b) => a + b, 0) / pm10Values.length
+    : null;
+
+  const staleCount = data.stations.filter((station) =>
+    ["PM2.5", "PM10"].some(
+      (pollutant) =>
+        station.observations[
+          pollutant as "PM2.5" | "PM10"
+        ]?.freshness === "stale"
+    )
+  ).length;
+
+  const chartData = useMemo(() => {
+    if (!data.history?.observations) return [];
+
+    const observations = data.history.observations;
+
+    const filtered = period === "6H"
+      ? observations.slice(-6)
+      : period === "12H"
+        ? observations.slice(-12)
+        : observations;
+
+    return filtered.map((item) => ({
+      time: new Date(item.observed_at).toLocaleTimeString(
+        "en-IN",
+        { hour: "2-digit", minute: "2-digit", hour12: false }
+      ),
+      value: item.value,
+    }));
+  }, [data.history, period]);
+
+  const latestHistoryTime =
+    data.history?.observations?.length
+      ? data.history.observations[
+          data.history.observations.length - 1
+        ].observed_at
+      : null;
+
+  const detections = data.firewatch?.detections || [];
+
+  const recentDetections = [...detections]
+    .sort(
+      (a, b) =>
+        new Date(b.acquired_at).getTime() -
+        new Date(a.acquired_at).getTime()
+    )
+    .slice(0, 5);
+
+  const performance = data.performance?.results || [];
+
+  const pm25Model = performance.find(
+    (item) =>
+      item.pollutant.toUpperCase().replace(".", "") === "PM25" &&
+      item.model === "Persistence"
+  );
+
+  const pm10Model = performance.find(
+    (item) =>
+      item.pollutant.toUpperCase() === "PM10" &&
+      item.model === "Weather XGBoost"
+  );
+
+  const forecastReady =
+    data.forecast?.status === "success";
+
+  const retrievedAt = data.stations.length
+    ? data.stations[0]
+    : null;
+
+  const newestObservation = data.stations
+    .flatMap((station) =>
+      [station.observations["PM2.5"], station.observations.PM10]
+        .filter((item): item is Observation => item !== null)
+    )
+    .sort(
+      (a, b) =>
+        new Date(b.observed_at).getTime() -
+        new Date(a.observed_at).getTime()
+    )[0];
+    function handleNavigation(label: string) {
+  const targets: Record<string, string> = {
+    Overview: "overview-section",
+    "Live air": "station-overview",
+    "Station Network": "station-overview",
+    Forecast: "forecast-section",
+    FireWatch: "firewatch-section",
+    Intelligence: "intelligence-section",
+    About: "about-section",
+  };
+
+  setActiveNavigation(label);
+
+  const target = document.getElementById(targets[label] || "overview-section");
+
+  target?.scrollIntoView({
+    behavior: "smooth",
+    block: "start",
+  });
+}
   return (
     <main className="atmos-shell">
-      {/* Shared navigation header */}
-      <Header active="Overview" onNavigate={() => {}} />
+      <Header
+  active={activeNavigation}
+  onNavigate={handleNavigation}
+/>
 
-      {/* Background grid */}
       <div className="backdrop-grid" aria-hidden="true" />
 
-      <div className="page-wrap">
-        {/* Top information row */}
+      <div className="page-wrap"id="overview-section">
+        {/* TOP INFORMATION */}
         <div className="overline-row">
           <div className="crumb">
             <span>ATMOSIQ</span>
@@ -140,11 +493,11 @@ export default function Home() {
 
           <div className="snapshot">
             <Clock3 size={12} />
-            DEMONSTRATION SNAPSHOT · 16 DEC 2026
+            DATA RETRIEVED · {formatTime(newestObservation?.observed_at)}
           </div>
         </div>
 
-        {/* HERO SECTION */}
+        {/* HERO */}
         <section className="hero">
           <div className="hero-copy">
             <div className="eyebrow">
@@ -160,9 +513,10 @@ export default function Home() {
             </h1>
 
             <p className="hero-description">
-              A clearer view of India’s atmosphere. Monitor air quality,
-              explore emerging patterns and investigate the signals behind
-              pollution.
+              An environmental intelligence platform combining
+              ground-based air-quality monitoring, satellite
+              thermal-anomaly detection and machine-learning
+              forecasting research.
             </p>
 
             <div className="hero-links">
@@ -177,11 +531,11 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Hero AQI visual */}
+          {/* HERO STATUS */}
           <div className="hero-visual">
             <div className="visual-topline">
-              <span>01 — NATIONAL INDEX</span>
-              <span>INDIA / 2026</span>
+              <span>01 — NETWORK STATUS</span>
+              <span>INDIA / XKDR</span>
             </div>
 
             <div className="aqi-orbit">
@@ -190,13 +544,20 @@ export default function Home() {
               <div className="aqi-glow" />
 
               <div className="aqi-core">
-                <span className="aqi-label">NATIONAL AQI</span>
-                <strong>184</strong>
+                <span className="aqi-label">
+                  MONITORING STATIONS
+                </span>
+
+                <strong>
+                  {loading ? "—" : data.stations.length}
+                </strong>
+
                 <span className="aqi-status">
                   <i />
-                  MODERATE
+                  {loading ? "LOADING" : "CONNECTED"}
                 </span>
-                <small>Illustrative index</small>
+
+                <small>Ground monitoring network</small>
               </div>
 
               <span className="orbit-caption caption-top">
@@ -211,65 +572,100 @@ export default function Home() {
             <div className="visual-foot">
               <span>
                 <Radio size={13} />
-                SAMPLE NETWORK STATUS
+                XKDR DATA SOURCE
               </span>
-              <strong>DEMO DATA ONLY</strong>
+
+              <strong>
+                {loading ? "LOADING" : "API CONNECTED"}
+              </strong>
             </div>
           </div>
         </section>
 
-        {/* DEMONSTRATION NOTICE */}
+        {/* DATA QUALITY NOTICE */}
         <div className="notice">
           <span className="notice-icon">
             <Eye size={15} />
           </span>
 
           <div>
-            <strong>Demonstration environment</strong>
+            <strong>
+              {error ? "Data retrieval issue" : staleCount > 0
+                ? "Historical observations — stale data"
+                : "Observation freshness"}
+            </strong>
+
             <span>
-              All readings, trends and events shown here are simulated sample
-              data—not live measurements.
+              {error
+                ? error
+                : staleCount > 0
+                  ? `${staleCount} stations contain stale observations. Latest available observation: ${formatTime(newestObservation?.observed_at)}. These are not live air-quality conditions.`
+                  : "Observation freshness is reported by the source API. Check individual station timestamps before interpreting readings."}
             </span>
           </div>
 
-          <span className="notice-tag">SIMULATED</span>
+          <button
+            type="button"
+            className="notice-tag"
+            onClick={() => loadDashboard(true)}
+            disabled={refreshing}
+          >
+            <RefreshCw size={12} />
+            {refreshing ? "REFRESHING" : "REFRESH"}
+          </button>
         </div>
 
         {/* METRICS */}
         <section className="metric-strip">
           <Metric
-            label="AVERAGE PM2.5"
-            value="68.4"
+            label="MEAN PM2.5"
+            value={
+              loading || meanPM25 === null
+                ? "—"
+                : meanPM25.toFixed(1)
+            }
             unit="µg/m³"
-            note="Simulated national average"
+            note={`${stationsWithPM25.length} stations with available readings · not AQI`}
             tone="mint"
           />
 
           <Metric
-            label="PM10"
-            value="112"
+            label="MEAN PM10"
+            value={
+              loading || meanPM10 === null
+                ? "—"
+                : meanPM10.toFixed(1)
+            }
             unit="µg/m³"
-            note="Illustrative concentration"
+            note={`${pm10Values.length} stations with available readings · not AQI`}
             tone="amber"
           />
 
           <Metric
-            label="FIREWATCH"
-            value="—"
-            note="Satellite feed not connected"
+            label="FIREWATCH DETECTIONS"
+            value={
+              loading
+                ? "—"
+                : String(data.firewatch?.detection_count ?? "—")
+            }
+            note={`${data.firewatch?.cluster_count ?? "—"} geographic clusters · NASA FIRMS`}
             tone="coral"
           />
 
           <Metric
-            label="FORECAST WINDOW"
+            label="FORECAST HORIZON"
             value="48"
             unit="H"
-            note="Model integration pending"
+            note={
+              forecastReady
+                ? "Forecast endpoint returned predictions"
+                : "Live inference currently unavailable"
+            }
             tone="blue"
           />
         </section>
 
-        {/* GEOGRAPHY SECTION */}
+        {/* GEOGRAPHY */}
         <section className="section-heading" id="map-section">
           <div>
             <span className="section-kicker">01 / GEOGRAPHY</span>
@@ -281,12 +677,11 @@ export default function Home() {
           <p>
             Explore the spatial picture across the country.
             <br />
-            Station markers are illustrative.
+            Station observations and satellite detections.
           </p>
         </section>
 
         <section className="map-layout">
-          {/* INDIA MAP */}
           <div className="map-feature panel">
             <div className="panel-head">
               <div>
@@ -298,7 +693,7 @@ export default function Home() {
 
               <span className="panel-counter">
                 <span />
-                LIVE MONITORING STATIONS
+                {data.stations.length} MONITORING STATIONS
               </span>
             </div>
 
@@ -315,7 +710,7 @@ export default function Home() {
 
               <span>
                 <i className="poor" />
-                Staled
+                Stale
               </span>
 
               <span>
@@ -336,34 +731,41 @@ export default function Home() {
             <div className="map-bottom">
               <span>
                 <MapPin size={12} />
-                Interactive map
+                Interactive monitoring map
               </span>
 
-              <span>OpenStreetMap · XKDR · Station observations</span>
+              <span>
+                OpenStreetMap · XKDR · NASA FIRMS
+              </span>
             </div>
           </div>
 
-          {/* RIGHT-SIDE INTELLIGENCE */}
           <aside className="side-stack">
-            {/* TREND CHART */}
+            {/* HISTORICAL TREND */}
             <div className="trend-feature panel">
               <div className="panel-head">
                 <div>
                   <span className="panel-kicker">
                     TEMPORAL SIGNAL
                   </span>
-                  <h3>Pollution trend</h3>
+                  <h3>PM2.5 historical trend</h3>
                 </div>
 
                 <span className="tiny-index">FIG. 01</span>
               </div>
 
               <div className="trend-number">
-                <strong>184</strong>
-                <span>Sample AQI</span>
+                <strong>
+                  {chartData.length
+                    ? chartData[chartData.length - 1].value.toFixed(1)
+                    : "—"}
+                </strong>
+
+                <span>µg/m³ · PM2.5</span>
+
                 <b>
-                  +8.2%
-                  <small>illustrative</small>
+                  {chartData.length ? "XKDR" : "NO DATA"}
+                  <small>historical</small>
                 </b>
               </div>
 
@@ -382,77 +784,89 @@ export default function Home() {
               </div>
 
               <div className="trend-chart">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={trendData}>
-                    <defs>
-                      <linearGradient
-                        id="atmosFill"
-                        x1="0"
-                        y1="0"
-                        x2="0"
-                        y2="1"
-                      >
-                        <stop
-                          offset="0%"
-                          stopColor="#d84002"
-                          stopOpacity={0.28}
-                        />
+                {chartData.length > 0 ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={chartData}>
+                      <defs>
+                        <linearGradient
+                          id="atmosFill"
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="1"
+                        >
+                          <stop
+                            offset="0%"
+                            stopColor="#d84002"
+                            stopOpacity={0.28}
+                          />
+                          <stop
+                            offset="100%"
+                            stopColor="#d84002"
+                            stopOpacity={0}
+                          />
+                        </linearGradient>
+                      </defs>
 
-                        <stop
-                          offset="100%"
-                          stopColor="#d84002"
-                          stopOpacity={0}
-                        />
-                      </linearGradient>
-                    </defs>
+                      <CartesianGrid
+                        stroke="rgba(150,150,150,.2)"
+                        strokeDasharray="2 5"
+                        vertical={false}
+                      />
 
-                    <CartesianGrid
-                      stroke="rgba(150,150,150,.2)"
-                      strokeDasharray="2 5"
-                      vertical={false}
-                    />
+                      <XAxis
+                        dataKey="time"
+                        tick={{
+                          fill: "var(--chart-label, #858b91)",
+                          fontSize: 9,
+                        }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
 
-                    <XAxis
-                      dataKey="time"
-                      tick={{
-                        fill: "var(--chart-label, #858b91)",
-                        fontSize: 9,
-                      }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
+                      <YAxis hide />
 
-                    <YAxis hide domain={[0, 220]} />
+                      <Tooltip
+                        formatter={(value) => [
+                          `${Number(value).toFixed(2)} µg/m³`,
+                          "PM2.5",
+                        ]}
+                        contentStyle={{
+                          background: "var(--tooltip-bg, #15191d)",
+                          border: "1px solid var(--tooltip-border, #41474a)",
+                          borderRadius: 8,
+                          color: "var(--tooltip-text, #f2f1e9)",
+                          fontSize: 11,
+                        }}
+                      />
 
-                    <Tooltip
-                      contentStyle={{
-                        background: "var(--tooltip-bg, #15191d)",
-                        border:
-                          "1px solid var(--tooltip-border, #41474a)",
-                        borderRadius: 8,
-                        color: "var(--tooltip-text, #f2f1e9)",
-                        fontSize: 11,
-                      }}
-                    />
-
-                    <Area
-                      type="monotone"
-                      dataKey="aqi"
-                      stroke="var(--chart-line, #d84002)"
-                      strokeWidth={2}
-                      fill="url(#atmosFill)"
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
+                      <Area
+                        type="monotone"
+                        dataKey="value"
+                        stroke="var(--chart-line, #d84002)"
+                        strokeWidth={2}
+                        fill="url(#atmosFill)"
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="map-loading">
+                    {loading
+                      ? "Loading historical observations…"
+                      : "No historical observations available."}
+                  </div>
+                )}
               </div>
 
               <div className="chart-note">
-                SIMULATED VALUES · NOT HISTORICAL OBSERVATIONS
+                {data.history
+                  ? `XKDR HISTORICAL DATA · LAST OBSERVATION ${formatTime(latestHistoryTime)}`
+                  : "HISTORICAL SERIES UNAVAILABLE"}
               </div>
             </div>
 
-            {/* FORECAST CARD */}
-            <div className="forecast-teaser">
+            {/* FORECAST */}
+            <div className="forecast-teaser" id="forecast-section">
               <div className="forecast-icon">
                 <Activity size={19} />
               </div>
@@ -460,7 +874,12 @@ export default function Home() {
               <div>
                 <span>LOOKING AHEAD</span>
                 <strong>48-hour forecast</strong>
-                <small>Forecast model integration pending</small>
+                <small>
+                  {forecastReady
+                    ? "Forecast response available"
+                    : data.forecast?.message ||
+                      "Waiting for fresh compatible observations"}
+                </small>
               </div>
 
               <ArrowUpRight size={17} />
@@ -468,7 +887,7 @@ export default function Home() {
           </aside>
         </section>
 
-        {/* INTELLIGENCE SECTION */}
+        {/* INTELLIGENCE */}
         <section
           className="section-heading lower-heading"
           id="intelligence-section"
@@ -481,98 +900,315 @@ export default function Home() {
           </div>
 
           <p>
-            Regional comparisons and monitoring events.
+            Actual monitoring-station readings and
             <br />
-            Sample content for interface demonstration.
+            satellite thermal-anomaly detections.
           </p>
         </section>
 
         <section className="lower-grid">
-          {/* STATE-WISE COMPARISON */}
+          {/* STATION OVERVIEW */}
+          <div className="panel states-panel" id="station-overview">
+            <div className="panel-head">
+              <div>
+                <span className="panel-kicker">
+                  GROUND MONITORING
+                </span>
+                <h3>Monitoring station overview</h3>
+              </div>
+
+              <span className="tiny-index">
+                {data.stations.length} STATIONS
+              </span>
+            </div>
+
+            <div className="state-table">
+              {data.stations.map((station, i) => {
+                const pm25 = station.observations["PM2.5"];
+                const freshness = pm25?.freshness;
+
+                return (
+                  <div className="state-line" key={station.station_id}>
+                    <span className="state-no">
+                      {String(i + 1).padStart(2, "0")}
+                    </span>
+
+                    <strong>
+                      {station.city}
+                    </strong>
+
+                    <div className="state-track">
+                      <i
+                        className={`fill-${
+                          freshness === "fresh"
+                            ? "green"
+                            : freshness === "delayed"
+                              ? "yellow"
+                              : freshness === "stale"
+                                ? "orange"
+                                : "red"
+                        }`}
+                        style={{
+                          width: pm25
+                            ? `${Math.min(
+                                (pm25.value / 150) * 100,
+                                100
+                              )}%`
+                            : "0%",
+                        }}
+                      />
+                    </div>
+
+                    <b>
+                      {pm25 ? pm25.value.toFixed(1) : "—"}
+                    </b>
+
+                    <span className={`state-tag ${
+                      freshness === "fresh"
+                        ? "tag-green"
+                        : freshness === "delayed"
+                          ? "tag-yellow"
+                          : freshness === "stale"
+                            ? "tag-orange"
+                            : "tag-red"
+                    }`}>
+                      {freshnessLabel(freshness)}
+                    </span>
+                  </div>
+                );
+              })}
+
+              {!loading && data.stations.length === 0 && (
+                <p>No station data is available.</p>
+              )}
+            </div>
+
+            <div className="chart-note">
+              PM2.5 CONCENTRATION · µg/m³ · NOT AQI · STATION-LEVEL DATA
+            </div>
+          </div>
+
+          {/* FIREWATCH FEED */}
+          <div className="panel events-panel" id="firewatch-section">
+            <div className="panel-head">
+              <div>
+                <span className="panel-kicker">
+                  NASA FIRMS / SATELLITE
+                </span>
+                <h3>FireWatch intelligence</h3>
+              </div>
+
+              <span className="event-count">
+                {data.firewatch?.detection_count ?? "—"} DETECTIONS
+              </span>
+            </div>
+
+            <div className="event-list">
+              {recentDetections.map((detection, index) => (
+                <div
+                  className="event-row"
+                  key={`${detection.acquired_at}-${index}`}
+                >
+                  <span className="event-symbol hot">
+                    <Flame size={16} />
+                  </span>
+
+                  <div className="event-copy">
+                    <strong>
+                      Satellite thermal anomaly
+                    </strong>
+
+                    <span>
+                      {detection.nearest_station?.city ||
+                        `${detection.latitude.toFixed(2)}, ${detection.longitude.toFixed(2)}`}
+                    </span>
+
+                    <small>
+                      {detection.satellite} · Confidence: {detection.confidence}
+                      {detection.frp_mw !== null
+                        ? ` · FRP ${detection.frp_mw.toFixed(2)} MW`
+                        : ""}
+                    </small>
+                  </div>
+
+                  <time>
+                    {formatTime(detection.acquired_at)}
+                  </time>
+                </div>
+              ))}
+
+              {!loading && recentDetections.length === 0 && (
+                <p>No satellite detections are available.</p>
+              )}
+            </div>
+
+            <a className="feed-link" href="#map-section">
+              Explore spatial detections
+              <ArrowRight size={15} />
+            </a>
+
+            <div className="chart-note">
+              THERMAL ANOMALIES ARE NOT INDEPENDENTLY CONFIRMED FIRES
+            </div>
+          </div>
+        </section>
+
+        {/* MODEL PERFORMANCE */}
+        <section className="section-heading lower-heading">
+          <div>
+            <span className="section-kicker">03 / MACHINE LEARNING</span>
+            <h2>
+              Research meets <em>prediction.</em>
+            </h2>
+          </div>
+
+          <p>
+            48-hour forecasting research and
+            <br />
+            offline final-test evaluation.
+          </p>
+        </section>
+
+        <section className="lower-grid">
           <div className="panel states-panel">
             <div className="panel-head">
               <div>
                 <span className="panel-kicker">
-                  REGIONAL COMPARISON
+                  MODEL EVALUATION
                 </span>
-                <h3>State-wise air quality</h3>
+                <h3>Final-test performance</h3>
               </div>
 
-              <span className="tiny-index">06 REGIONS</span>
+              <span className="tiny-index">48H HORIZON</span>
             </div>
 
             <div className="state-table">
-              {states.map((state, i) => (
-                <div className="state-line" key={state.name}>
+              {[
+                {
+                  label: "PM2.5",
+                  model: pm25Model,
+                  name: "Persistence",
+                },
+                {
+                  label: "PM10",
+                  model: pm10Model,
+                  name: "Weather XGBoost",
+                },
+              ].map((item) => (
+                <div
+                  className="state-line"
+                  key={item.label}
+                >
                   <span className="state-no">
-                    {String(i + 1).padStart(2, "0")}
+                    {item.label}
                   </span>
 
-                  <strong>{state.name}</strong>
+                  <strong>{item.name}</strong>
 
                   <div className="state-track">
                     <i
-                      className={`fill-${state.tone}`}
+                      className="fill-green"
                       style={{
-                        width: `${(state.value / 350) * 100}%`,
+                        width: item.model
+                          ? `${Math.min(
+                              (item.model.R2 || 0) * 100,
+                              100
+                            )}%`
+                          : "0%",
                       }}
                     />
                   </div>
 
-                  <b>{state.value}</b>
+                  <b>
+                    {item.model
+                      ? item.model.MAE.toFixed(2)
+                      : "—"}
+                  </b>
 
-                  <span className={`state-tag tag-${state.tone}`}>
-                    {state.status}
+                  <span className="state-tag tag-green">
+                    MAE
                   </span>
                 </div>
               ))}
             </div>
 
             <div className="chart-note">
-              SAMPLE VALUES · CATEGORY LABELS ARE ILLUSTRATIVE
+              MAE · µg/m³ · OFFLINE FINAL-TEST METRICS, NOT LIVE ACCURACY
             </div>
           </div>
 
-          {/* INTELLIGENCE FEED */}
           <div className="panel events-panel">
             <div className="panel-head">
               <div>
-                <span className="panel-kicker">MONITORING LOG</span>
-                <h3>Intelligence feed</h3>
+                <span className="panel-kicker">
+                  PRODUCTION READINESS
+                </span>
+                <h3>Deployment status</h3>
               </div>
 
-              <span className="event-count">03 EVENTS</span>
+              <Database size={17} />
             </div>
 
             <div className="event-list">
-              {events.map(
-                ({ title, place, note, time, tone, icon: Icon }) => (
-                  <div className="event-row" key={title}>
-                    <span className={`event-symbol ${tone}`}>
-                      <Icon size={16} />
-                    </span>
+              <div className="event-row">
+                <span className="event-symbol cool">
+                  <ShieldCheck size={16} />
+                </span>
 
-                    <div className="event-copy">
-                      <strong>{title}</strong>
-                      <span>{place}</span>
-                      <small>{note}</small>
-                    </div>
+                <div className="event-copy">
+                  <strong>
+                    Deployed model artifacts
+                  </strong>
+                  <span>
+                    {data.modelStatus?.deployment?.deployed_model_count ?? "—"} reported
+                  </span>
+                </div>
+              </div>
 
-                    <time>{time}</time>
-                  </div>
-                )
-              )}
+              <div className="event-row">
+                <span className="event-symbol cool">
+                  <Activity size={16} />
+                </span>
+
+                <div className="event-copy">
+                  <strong>
+                    PM10 Weather XGBoost
+                  </strong>
+                  <span>
+                    {data.modelStatus?.deployment?.pm10_weather_xgboost_loaded
+                      ? "Model artifact loaded"
+                      : "Not confirmed loaded"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="event-row">
+                <span className="event-symbol warm">
+                  <AlertTriangle size={16} />
+                </span>
+
+                <div className="event-copy">
+                  <strong>
+                    Live forecast inference
+                  </strong>
+                  <span>
+                    {data.modelStatus?.deployment?.forecast_inference_ready
+                      ? "Reported ready"
+                      : "Not confirmed production-ready"}
+                  </span>
+                </div>
+              </div>
             </div>
 
-            <a className="feed-link" href="#intelligence-section">
-              Open intelligence centre
-              <ArrowRight size={15} />
-            </a>
+            <div className="chart-note">
+              {data.modelStatus?.deployment?.forecast_readiness_note ||
+                "Production readiness information unavailable."}
+            </div>
           </div>
         </section>
 
         {/* FOOTER */}
-        <footer className="site-footer">
+        <footer className="site-footer" id="about-section">
           <span>
             <ShieldCheck size={14} />
             Data provenance matters. Verify before making decisions.

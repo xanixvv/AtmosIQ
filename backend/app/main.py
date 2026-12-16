@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
 from app.config import API_KEY, MODEL_PATH, ALLOWED_ORIGINS
 
@@ -29,15 +30,14 @@ from app.services.forecasting import (
 
 from app.services.weather import fetch_weather_for_timestamp
 from app.services.firewatch import fetch_fire_detections
-from pydantic import BaseModel, Field
 from app.services.gemini_chat import generate_atmosiq_reply
+
 
 # --------------------------------------------------
 # LOGGING
 # --------------------------------------------------
 
 logging.basicConfig(level=logging.INFO)
-
 logger = logging.getLogger("atmosiq")
 
 
@@ -47,8 +47,10 @@ logger = logging.getLogger("atmosiq")
 
 IST = ZoneInfo("Asia/Kolkata")
 
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
+
 
 app = FastAPI(
     title="AtmosIQ API",
@@ -200,11 +202,24 @@ def forecast(
             detail="Supported pollutants are PM10 and PM2.5.",
         )
 
-    stations = get_stations()
+    # ----------------------------------------------
+    # VALIDATE STATION
+    # ----------------------------------------------
+
+    try:
+        station_list = get_stations()
+
+    except Exception:
+        logger.exception("Unable to retrieve monitoring stations.")
+
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to retrieve monitoring stations.",
+        )
 
     station = next(
         (
-            item for item in stations
+            item for item in station_list
             if item["station_id"] == station_id
         ),
         None,
@@ -230,25 +245,65 @@ def forecast(
             end_date=now.date(),
         )
 
-    except requests.RequestException:
+    except requests.HTTPError as exc:
+        status_code = (
+            exc.response.status_code
+            if exc.response is not None
+            else None
+        )
+
         logger.exception(
-            "XKDR pollution-history request failed: station=%s pollutant=%s",
+            "XKDR history HTTP error: station=%s pollutant=%s status=%s",
             station_id,
             pollutant,
+            status_code,
         )
+
+        if status_code == 500 or (
+            status_code is not None and status_code >= 500
+        ):
+            return {
+                "status": "not_ready",
+                "station_id": station_id,
+                "pollutant": pollutant,
+                "horizon_hours": 48,
+                "reason": "provider_error",
+                "message": (
+                    "XKDR historical data is temporarily unavailable. "
+                    "A forecast cannot be generated."
+                ),
+            }
 
         raise HTTPException(
             status_code=502,
             detail="XKDR pollution-history provider is unavailable.",
         )
 
+    except requests.RequestException:
+        logger.exception(
+            "XKDR history connection failed: station=%s pollutant=%s",
+            station_id,
+            pollutant,
+        )
+
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to connect to XKDR historical data provider.",
+        )
+
     except Exception:
-        logger.exception("Unexpected pollution-history failure.")
+        logger.exception(
+            "Unexpected pollution-history failure."
+        )
 
         raise HTTPException(
             status_code=500,
             detail="Unable to process pollution-history data.",
         )
+
+    # ----------------------------------------------
+    # STEP 2: CHECK OBSERVATIONS
+    # ----------------------------------------------
 
     if not observations:
         return {
@@ -261,7 +316,7 @@ def forecast(
         }
 
     # ----------------------------------------------
-    # STEP 2: VALIDATE OBSERVATIONS
+    # STEP 3: VALIDATE DATA FRESHNESS
     # ----------------------------------------------
 
     try:
@@ -307,12 +362,13 @@ def forecast(
             "status": "not_ready",
             "station_id": station_id,
             "pollutant": pollutant,
+            "horizon_hours": 48,
             "reason": "invalid_observation_data",
             "message": "Pollution observations could not be validated.",
         }
 
     # ----------------------------------------------
-    # STEP 3: PM2.5 PERSISTENCE FORECAST
+    # STEP 4: PM2.5 PERSISTENCE FORECAST
     # ----------------------------------------------
 
     if pollutant == "PM2.5":
@@ -338,7 +394,7 @@ def forecast(
             )
 
     # ----------------------------------------------
-    # STEP 4: PM10 WEATHER-BASED XGBOOST FORECAST
+    # STEP 5: PM10 WEATHER-BASED XGBOOST FORECAST
     # ----------------------------------------------
 
     else:
@@ -408,7 +464,7 @@ def forecast(
             )
 
     # ----------------------------------------------
-    # STEP 5: SUCCESS RESPONSE
+    # STEP 6: SUCCESS RESPONSE
     # ----------------------------------------------
 
     return {
@@ -900,6 +956,8 @@ def firewatch_clusters(
             status_code=400,
             detail=str(error),
         )
+
+
 # --------------------------------------------------
 # ATMOSIQ AI CHAT
 # --------------------------------------------------
@@ -920,13 +978,23 @@ def atmosiq_chat(request: ChatRequest):
     except RuntimeError as error:
         error_message = str(error)
 
-        if "not configured" in error_message:
+        if "not configured" in error_message.lower():
             raise HTTPException(
                 status_code=503,
                 detail="AtmosIQ AI is not configured.",
             )
 
+        logger.exception("AtmosIQ AI runtime error.")
+
         raise HTTPException(
             status_code=502,
             detail="AtmosIQ AI could not generate a response.",
+        )
+
+    except Exception:
+        logger.exception("AtmosIQ AI unexpected error.")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unexpected AtmosIQ AI error.",
         )

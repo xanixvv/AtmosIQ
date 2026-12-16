@@ -44,7 +44,12 @@ def fetch_station_history(
         params=params,
         timeout=45,
     )
-    response.raise_for_status()
+    try:
+        response.raise_for_status()
+    except requests.HTTPError:
+        print("XKDR STATUS:", response.status_code)
+        print("XKDR RESPONSE:", response.text[:1000])
+        raise
 
     if not response.text.strip():
         return []
