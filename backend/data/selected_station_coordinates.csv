@@ -1,0 +1,7 @@
+station_id,station_name,city_name,state_name,latitude,longitude,coord_source
+site_118,"DTU, Delhi - CPCB",Delhi,Delhi,28.7500499,77.1112615,cpcb_portal_2026-11-23
+site_162,"BTM Layout, Bengaluru - CPCB",Bengaluru,Karnataka,12.9135218,77.5950804,cpcb_portal_2026-11-23
+site_5392,"Bandra Kurla Complex, Mumbai - IITM",Mumbai,Maharashtra,19.053536,72.84643,cpcb_portal_2026-11-23
+site_293,"Alandur Bus Depot, Chennai - CPCB",Chennai,Tamil Nadu,12.9099161,80.1076538,cpcb_portal_2026-11-23
+site_251,"ICRISAT Patancheru, Hyderabad - TSPCB",Hyderabad,Telangana,17.5184,78.278777,cpcb_portal_2026-11-23
+site_296,"Rabindra Bharati University, Kolkata - WBPCB",Kolkata,West Bengal,22.627847,88.380669,cpcb_portal_2026-11-23
