@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 
 import {
-  generateDemoReply,
+  generateAtmosIQReply,
   type ChatMessage,
 } from "@/components/atmosiq-chat";
 
@@ -117,7 +117,7 @@ export default function AtmosIQChat() {
     setIsTyping(true);
 
     try {
-      const response = await generateDemoReply(trimmed);
+      const response = await generateAtmosIQReply(trimmed);
 
       const assistantMessage: ChatMessage = {
         id: crypto.randomUUID(),
@@ -235,15 +235,6 @@ export default function AtmosIQChat() {
           </div>
         </header>
 
-        {/* DEMO NOTICE */}
-        <div className="chat-demo-strip">
-          <span>
-            <Sparkles size={12} />
-            FRONTEND DEMONSTRATION
-          </span>
-          <span>MOCK RESPONSES</span>
-        </div>
-
         {/* MESSAGES */}
         <div className="atmos-chat-messages">
           <div className="chat-date-divider">
@@ -356,7 +347,7 @@ export default function AtmosIQChat() {
               <Check size={11} />
               Scientific explanations
             </span>
-            <span>DEMO MODE</span>
+            <span><span>ATMOSIQ DATA ASSISTANT</span></span>
           </div>
         </div>
       </section>

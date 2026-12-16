@@ -298,29 +298,29 @@ export default function Home() {
 
               <span className="panel-counter">
                 <span />
-                SAMPLE LOCATIONS
+                LIVE MONITORING STATIONS
               </span>
             </div>
 
             <div className="map-key">
               <span>
                 <i className="good" />
-                Good
+                Fresh
               </span>
 
               <span>
                 <i className="moderate" />
-                Moderate
+                Delayed
               </span>
 
               <span>
                 <i className="poor" />
-                Poor
+                Staled
               </span>
 
               <span>
                 <i className="severe" />
-                Very poor
+                Unavailable
               </span>
             </div>
 
@@ -339,7 +339,7 @@ export default function Home() {
                 Interactive map
               </span>
 
-              <span>OpenStreetMap · Sample AQI markers</span>
+              <span>OpenStreetMap · XKDR · Station observations</span>
             </div>
           </div>
 

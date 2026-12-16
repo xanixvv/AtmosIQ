@@ -1,32 +1,127 @@
 
 "use client";
 
-import { MapContainer, TileLayer, CircleMarker, Popup, ZoomControl } from "react-leaflet";
+import { useEffect, useState } from "react";
+import {
+  MapContainer,
+  TileLayer,
+  CircleMarker,
+  Popup,
+  ZoomControl,
+} from "react-leaflet";
+import { getLatestAirQuality, type LatestAirQuality, type LatestStation } from "@/lib/atmosiq-api";
 
-const stations = [
-  { name: "Delhi", position: [28.6139, 77.2090] as [number, number], aqi: 286 },
-  { name: "Mumbai", position: [19.0760, 72.8777] as [number, number], aqi: 142 },
-  { name: "Bengaluru", position: [12.9716, 77.5946] as [number, number], aqi: 82 },
-  { name: "Kolkata", position: [22.5726, 88.3639] as [number, number], aqi: 176 },
-  { name: "Chennai", position: [13.0827, 80.2707] as [number, number], aqi: 94 },
-  { name: "Hyderabad", position: [17.3850, 78.4867] as [number, number], aqi: 119 },
-  { name: "Jaipur", position: [26.9124, 75.7873] as [number, number], aqi: 211 },
-  { name: "Lucknow", position: [26.8467, 80.9462] as [number, number], aqi: 235 },
-  { name: "Ahmedabad", position: [23.0225, 72.5714] as [number, number], aqi: 156 },
-  { name: "Pune", position: [18.5204, 73.8567] as [number, number], aqi: 103 },
-];
+function freshnessOf(station: LatestStation) {
+  const values = [
+    station.observations["PM2.5"],
+    station.observations.PM10,
+  ].filter(Boolean);
 
-function getColor(aqi: number) {
-  if (aqi <= 50) return "#34D399";
-  if (aqi <= 100) return "#A3E635";
-  if (aqi <= 200) return "#FBBF24";
-  if (aqi <= 300) return "#FB923C";
-  return "#F87171";
+  if (values.length === 0) return "unknown";
+
+  if (values.some((item) => item?.freshness === "fresh")) return "fresh";
+  if (values.some((item) => item?.freshness === "delayed")) return "delayed";
+  if (values.some((item) => item?.freshness === "stale")) return "stale";
+
+  return "unknown";
+}
+
+function getColor(status: string) {
+  switch (status) {
+    case "fresh":
+      return "#34D399";
+    case "delayed":
+      return "#FBBF24";
+    case "stale":
+      return "#F87171";
+    default:
+      return "#94A3B8";
+  }
+}
+
+function formatTime(value: string) {
+  return new Date(value).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
+function Observation({
+  label,
+  value,
+}: {
+  label: string;
+  value: LatestStation["observations"]["PM10"];
+}) {
+  if (!value) {
+    return <p>{label}: Unavailable</p>;
+  }
+
+  return (
+    <div>
+      <p>
+        <strong>{label}:</strong> {value.value} {value.unit}
+      </p>
+      <small>
+        Observed: {formatTime(value.observed_at)}
+      </small>
+      <br />
+      <small>Freshness: {value.freshness}</small>
+    </div>
+  );
 }
 
 export default function IndiaMap() {
+  const [data, setData] = useState<LatestAirQuality | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadData() {
+      try {
+        const result = await getLatestAirQuality();
+
+        if (active) {
+          setData(result);
+          setError("");
+        }
+      } catch {
+        if (active) {
+          setError("Unable to load monitoring station data.");
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void loadData();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
     <div className="india-map">
+      {loading && (
+        <div className="map-loading">Loading monitoring stations...</div>
+      )}
+
+      {error && (
+        <div className="map-loading">
+          {error}
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       <MapContainer
         center={[22.5, 79]}
         zoom={4}
@@ -40,29 +135,49 @@ export default function IndiaMap() {
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
           url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
         />
+
         <ZoomControl position="bottomright" />
 
-        {stations.map((station) => (
-          <CircleMarker
-            key={station.name}
-            center={station.position}
-            radius={Math.max(7, Math.min(15, station.aqi / 20))}
-            pathOptions={{
-              color: getColor(station.aqi),
-              fillColor: getColor(station.aqi),
-              fillOpacity: 0.72,
-              weight: 2,
-            }}
-          >
-            <Popup>
-              <div className="map-popup">
-                <strong>{station.name}</strong>
-                <p>Illustrative AQI: {station.aqi}</p>
-                <small>Simulated demonstration data</small>
-              </div>
-            </Popup>
-          </CircleMarker>
-        ))}
+        {data?.stations.map((station) => {
+          const freshness = freshnessOf(station);
+          const color = getColor(freshness);
+
+          return (
+            <CircleMarker
+              key={station.station_id}
+              center={[station.latitude, station.longitude]}
+              radius={9}
+              pathOptions={{
+                color,
+                fillColor: color,
+                fillOpacity: 0.78,
+                weight: 2,
+              }}
+            >
+              <Popup>
+                <div className="map-popup">
+                  <strong>{station.station_name}</strong>
+                  <p>{station.city}, {station.state}</p>
+
+                  <Observation
+                    label="PM2.5"
+                    value={station.observations["PM2.5"]}
+                  />
+
+                  <Observation
+                    label="PM10"
+                    value={station.observations.PM10}
+                  />
+
+                  <p>
+                    <strong>Data status:</strong> {freshness}
+                  </p>
+                  <small>Source: XKDR</small>
+                </div>
+              </Popup>
+            </CircleMarker>
+          );
+        })}
       </MapContainer>
     </div>
   );
