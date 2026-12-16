@@ -471,6 +471,7 @@ export default function Home() {
     Forecast: "forecast-section",
     FireWatch: "firewatch-section",
     Intelligence: "intelligence-section",
+    "Human Impact": "human-impact-section",
     About: "about-section",
   };
 
