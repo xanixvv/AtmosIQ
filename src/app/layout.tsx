@@ -1,23 +1,16 @@
 
 import type { Metadata } from "next";
 import "./globals.css";
+
 import ThemeProvider from "@/components/ThemeProvider";
+import AtmosphereBackground from "@/components/AtmosphereBackground";
+import AtmosIQChat from "@/components/AtmosIQChat";
 
 export const metadata: Metadata = {
   title: "AtmosIQ | Air Quality Intelligence",
   description:
     "Understand the air. Trace the source. Predict the future.",
 };
-
-const themeBootstrap = `
-  try {
-    const saved = localStorage.getItem("atmosiq-theme");
-    document.documentElement.dataset.theme =
-      saved === "light" || saved === "dark" ? saved : "dark";
-  } catch {
-    document.documentElement.dataset.theme = "dark";
-  }
-`;
 
 export default function RootLayout({
   children,
@@ -27,9 +20,10 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body>
-        <script dangerouslySetInnerHTML={{ __html: themeBootstrap }} />
         <ThemeProvider>
+          <AtmosphereBackground />
           {children}
+          <AtmosIQChat />
         </ThemeProvider>
       </body>
     </html>
