@@ -1,33 +1,55 @@
+
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import Header from "@/components/Header";
+
 import {
-  Activity, AlertTriangle, ArrowUpRight, Bell, ChevronDown, ChevronRight,
-  Cloud, Flame, Gauge, Layers3, Leaf, Menu, Radio, Satellite, ShieldCheck,
-  Wind, X, Clock3, ArrowRight, MapPin, Eye, Sun, Moon
+  Activity,
+  AlertTriangle,
+  ArrowUpRight,
+  ArrowRight,
+  ChevronRight,
+  Cloud,
+  Leaf,
+  Radio,
+  Satellite,
+  ShieldCheck,
+  Clock3,
+  MapPin,
+  Eye,
 } from "lucide-react";
+
 import {
-  Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
 } from "recharts";
 
 const IndiaMap = dynamic(() => import("@/components/IndiaMap"), {
   ssr: false,
-  loading: () => <div className="map-loading">Preparing the India air-quality map…</div>,
+  loading: () => (
+    <div className="map-loading">
+      Preparing the India air-quality map…
+    </div>
+  ),
 });
 
-const nav = [
-  { label: "Overview", icon: Gauge },
-  { label: "Live air", icon: Wind },
-  { label: "Forecast", icon: Activity },
-  { label: "FireWatch", icon: Flame },
-  { label: "Intelligence", icon: Layers3 },
-];
-
 const trendData = [
-  { time: "06", aqi: 112 }, { time: "08", aqi: 126 }, { time: "10", aqi: 119 },
-  { time: "12", aqi: 143 }, { time: "14", aqi: 137 }, { time: "16", aqi: 158 },
-  { time: "18", aqi: 151 }, { time: "20", aqi: 169 }, { time: "22", aqi: 155 },
+  { time: "06", aqi: 112 },
+  { time: "08", aqi: 126 },
+  { time: "10", aqi: 119 },
+  { time: "12", aqi: 143 },
+  { time: "14", aqi: 137 },
+  { time: "16", aqi: 158 },
+  { time: "18", aqi: 151 },
+  { time: "20", aqi: 169 },
+  { time: "22", aqi: 155 },
 ];
 
 const states = [
@@ -40,289 +62,525 @@ const states = [
 ];
 
 const events = [
-  { title: "Elevated particulate matter", place: "Delhi NCR", note: "Illustrative pollution warning", time: "12m", tone: "hot", icon: AlertTriangle },
-  { title: "Air quality deterioration", place: "Lucknow, Uttar Pradesh", note: "Illustrative forecast warning", time: "34m", tone: "warm", icon: Cloud },
-  { title: "Atmospheric conditions monitored", place: "Mumbai, Maharashtra", note: "Demonstration monitoring event", time: "1h", tone: "cool", icon: Leaf },
+  {
+    title: "Elevated particulate matter",
+    place: "Delhi NCR",
+    note: "Illustrative pollution warning",
+    time: "12m",
+    tone: "hot",
+    icon: AlertTriangle,
+  },
+  {
+    title: "Air quality deterioration",
+    place: "Lucknow, Uttar Pradesh",
+    note: "Illustrative forecast warning",
+    time: "34m",
+    tone: "warm",
+    icon: Cloud,
+  },
+  {
+    title: "Atmospheric conditions monitored",
+    place: "Mumbai, Maharashtra",
+    note: "Demonstration monitoring event",
+    time: "1h",
+    tone: "cool",
+    icon: Leaf,
+  },
 ];
 
-function Metric({ label, value, unit, note, tone }: {
-  label: string; value: string; unit?: string; note: string; tone: string;
+function Metric({
+  label,
+  value,
+  unit,
+  note,
+  tone,
+}: {
+  label: string;
+  value: string;
+  unit?: string;
+  note: string;
+  tone: string;
 }) {
   return (
     <div className="mini-metric">
-      <div className="mini-metric-label"><span className={`metric-mark ${tone}`} />{label}</div>
-      <div className="mini-metric-value">{value}<small>{unit}</small></div>
+      <div className="mini-metric-label">
+        <span className={`metric-mark ${tone}`} />
+        {label}
+      </div>
+
+      <div className="mini-metric-value">
+        {value}
+        {unit && <small>{unit}</small>}
+      </div>
+
       <div className="mini-metric-note">{note}</div>
     </div>
   );
 }
 
 export default function Home() {
-  const [active, setActive] = useState("Overview");
-  const [menuOpen, setMenuOpen] = useState(false);
   const [period, setPeriod] = useState("24H");
-  const [theme, setTheme] = useState<"light" | "dark">("dark");
-  const [openDropdown, setOpenDropdown] = useState<string | null>(null);
-
-  useEffect(() => {
-    const saved = window.localStorage.getItem("atmosiq-theme");
-    if (saved === "light" || saved === "dark") setTheme(saved);
-  }, []);
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    window.localStorage.setItem("atmosiq-theme", theme);
-  }, [theme]);
 
   return (
     <main className="atmos-shell">
-      <div className="atmosphere atmosphere-clouds" aria-hidden="true" />
-      <div className="atmosphere atmosphere-fog" aria-hidden="true" />
-      <div className="atmosphere atmosphere-smoke" aria-hidden="true" />
-      <div className="backdrop-grid" />
+      {/* Shared navigation header */}
+      <Header active="Overview" onNavigate={() => {}} />
 
-      <header className="topbar">
-        <a className="wordmark" href="#" onClick={(e) => { e.preventDefault(); setActive("Overview"); }}>
-          <span className="wordmark-icon"><Wind size={21} /></span>
-          <span>atmos<span className="wordmark-accent">iq.</span><small>ENVIRONMENTAL INTELLIGENCE</small></span>
-        </a>
-
-        <nav className={`main-nav ${menuOpen ? "nav-open" : ""}`}>
-          <div className="nav-dropdown">
-            <button
-              className={`nav-link ${["Overview", "Live air"].includes(active) ? "selected" : ""}`}
-              onClick={() => setOpenDropdown(openDropdown === "monitor" ? null : "monitor")}
-            >
-              <Gauge size={14} />Monitor <ChevronDown size={13} />
-            </button>
-            {openDropdown === "monitor" && (
-              <div className="dropdown-menu">
-                {nav.slice(0, 2).map(({ label, icon: Icon }) => (
-                  <button key={label} onClick={() => { setActive(label); setOpenDropdown(null); setMenuOpen(false); }}>
-                    <Icon size={15} />
-                    <span>{label}<small>{label === "Overview" ? "National snapshot" : "Current conditions"}</small></span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="nav-dropdown">
-            <button
-              className={`nav-link ${["Forecast", "FireWatch"].includes(active) ? "selected" : ""}`}
-              onClick={() => setOpenDropdown(openDropdown === "explore" ? null : "explore")}
-            >
-              <Satellite size={14} />Explore <ChevronDown size={13} />
-            </button>
-            {openDropdown === "explore" && (
-              <div className="dropdown-menu">
-                {nav.slice(2, 4).map(({ label, icon: Icon }) => (
-                  <button key={label} onClick={() => { setActive(label); setOpenDropdown(null); setMenuOpen(false); }}>
-                    <Icon size={15} />
-                    <span>{label}<small>{label === "Forecast" ? "48-hour outlook" : "Satellite monitoring"}</small></span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <button
-            onClick={() => { setActive("Intelligence"); setOpenDropdown(null); setMenuOpen(false); }}
-            className={active === "Intelligence" ? "nav-link selected" : "nav-link"}
-          >
-            <Layers3 size={14} />Intelligence
-          </button>
-        </nav>
-
-        <div className="top-actions">
-          <span className="mode-pill"><i /> DEMO ENVIRONMENT</span>
-          <button
-            className="theme-toggle"
-            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-            title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-          >
-            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-            <span>{theme === "dark" ? "LIGHT" : "DARK"}</span>
-          </button>
-          <button className="round-action" aria-label="Notifications"><Bell size={17} /><b /></button>
-          <button className="mobile-toggle" aria-label="Toggle navigation" onClick={() => setMenuOpen(!menuOpen)}>
-            {menuOpen ? <X size={20} /> : <Menu size={20} />}
-          </button>
-        </div>
-      </header>
+      {/* Background grid */}
+      <div className="backdrop-grid" aria-hidden="true" />
 
       <div className="page-wrap">
+        {/* Top information row */}
         <div className="overline-row">
-          <div className="crumb"><span>ATMOSIQ</span><ChevronRight size={12} /> INDIA / {active.toUpperCase()}</div>
-          <div className="snapshot"><Clock3 size={12} /> DEMONSTRATION SNAPSHOT · 16 DEC 2026</div>
+          <div className="crumb">
+            <span>ATMOSIQ</span>
+            <ChevronRight size={12} />
+            INDIA / OVERVIEW
+          </div>
+
+          <div className="snapshot">
+            <Clock3 size={12} />
+            DEMONSTRATION SNAPSHOT · 16 DEC 2026
+          </div>
         </div>
 
+        {/* HERO SECTION */}
         <section className="hero">
           <div className="hero-copy">
-            <div className="eyebrow"><i /> THE NATIONAL ATMOSPHERIC PICTURE <span className="eyebrow-rule" /></div>
-            <h1>Understand the air.<br /><em>See what’s coming.</em></h1>
+            <div className="eyebrow">
+              <i />
+              THE NATIONAL ATMOSPHERIC PICTURE
+              <span className="eyebrow-rule" />
+            </div>
+
+            <h1>
+              Understand the air.
+              <br />
+              <em>See what’s coming.</em>
+            </h1>
+
             <p className="hero-description">
-              A clearer view of India’s atmosphere. Monitor air quality, explore emerging patterns and investigate the signals behind pollution.
+              A clearer view of India’s atmosphere. Monitor air quality,
+              explore emerging patterns and investigate the signals behind
+              pollution.
             </p>
+
             <div className="hero-links">
-              <button className="primary-cta" onClick={() => setActive("Live air")}>
-                Explore air quality <ArrowUpRight size={17} />
-              </button>
-              <span className="hero-index">ATMOSIQ / INDIA NETWORK / 001</span>
+              <a className="primary-cta" href="#map-section">
+                Explore air quality
+                <ArrowUpRight size={17} />
+              </a>
+
+              <span className="hero-index">
+                ATMOSIQ / INDIA NETWORK / 001
+              </span>
             </div>
           </div>
 
+          {/* Hero AQI visual */}
           <div className="hero-visual">
-            <div className="visual-topline"><span>01 — NATIONAL INDEX</span><span>INDIA / 2026</span></div>
+            <div className="visual-topline">
+              <span>01 — NATIONAL INDEX</span>
+              <span>INDIA / 2026</span>
+            </div>
+
             <div className="aqi-orbit">
               <div className="orbit orbit-one" />
               <div className="orbit orbit-two" />
               <div className="aqi-glow" />
+
               <div className="aqi-core">
                 <span className="aqi-label">NATIONAL AQI</span>
                 <strong>184</strong>
-                <span className="aqi-status"><i /> MODERATE</span>
+                <span className="aqi-status">
+                  <i />
+                  MODERATE
+                </span>
                 <small>Illustrative index</small>
               </div>
-              <span className="orbit-caption caption-top">AIR / QUALITY</span>
-              <span className="orbit-caption caption-bottom">OBSERVE · INTERPRET · ANTICIPATE</span>
+
+              <span className="orbit-caption caption-top">
+                AIR / QUALITY
+              </span>
+
+              <span className="orbit-caption caption-bottom">
+                OBSERVE · INTERPRET · ANTICIPATE
+              </span>
             </div>
-            <div className="visual-foot"><span><Radio size={13} /> SAMPLE NETWORK STATUS</span><strong>DEMO DATA ONLY</strong></div>
+
+            <div className="visual-foot">
+              <span>
+                <Radio size={13} />
+                SAMPLE NETWORK STATUS
+              </span>
+              <strong>DEMO DATA ONLY</strong>
+            </div>
           </div>
         </section>
 
+        {/* DEMONSTRATION NOTICE */}
         <div className="notice">
-          <span className="notice-icon"><Eye size={15} /></span>
+          <span className="notice-icon">
+            <Eye size={15} />
+          </span>
+
           <div>
             <strong>Demonstration environment</strong>
-            <span>All readings, trends and events shown here are simulated sample data—not live measurements.</span>
+            <span>
+              All readings, trends and events shown here are simulated sample
+              data—not live measurements.
+            </span>
           </div>
+
           <span className="notice-tag">SIMULATED</span>
         </div>
 
+        {/* METRICS */}
         <section className="metric-strip">
-          <Metric label="AVERAGE PM2.5" value="68.4" unit="µg/m³" note="Simulated national average" tone="mint" />
-          <Metric label="PM10" value="112" unit="µg/m³" note="Illustrative concentration" tone="amber" />
-          <Metric label="FIREWATCH" value="—" note="Satellite feed not connected" tone="coral" />
-          <Metric label="FORECAST WINDOW" value="48" unit="H" note="Model integration pending" tone="blue" />
+          <Metric
+            label="AVERAGE PM2.5"
+            value="68.4"
+            unit="µg/m³"
+            note="Simulated national average"
+            tone="mint"
+          />
+
+          <Metric
+            label="PM10"
+            value="112"
+            unit="µg/m³"
+            note="Illustrative concentration"
+            tone="amber"
+          />
+
+          <Metric
+            label="FIREWATCH"
+            value="—"
+            note="Satellite feed not connected"
+            tone="coral"
+          />
+
+          <Metric
+            label="FORECAST WINDOW"
+            value="48"
+            unit="H"
+            note="Model integration pending"
+            tone="blue"
+          />
         </section>
 
-        <section className="section-heading">
+        {/* GEOGRAPHY SECTION */}
+        <section className="section-heading" id="map-section">
           <div>
             <span className="section-kicker">01 / GEOGRAPHY</span>
-            <h2>Air, <em>in context.</em></h2>
+            <h2>
+              Air, <em>in context.</em>
+            </h2>
           </div>
-          <p>Explore the spatial picture across the country.<br />Station markers are illustrative.</p>
+
+          <p>
+            Explore the spatial picture across the country.
+            <br />
+            Station markers are illustrative.
+          </p>
         </section>
 
         <section className="map-layout">
+          {/* INDIA MAP */}
           <div className="map-feature panel">
             <div className="panel-head">
-              <div><span className="panel-kicker">NATIONAL MONITORING</span><h3>India air-quality map</h3></div>
-              <span className="panel-counter"><span /> SAMPLE LOCATIONS</span>
+              <div>
+                <span className="panel-kicker">
+                  NATIONAL MONITORING
+                </span>
+                <h3>India air-quality map</h3>
+              </div>
+
+              <span className="panel-counter">
+                <span />
+                SAMPLE LOCATIONS
+              </span>
             </div>
+
             <div className="map-key">
-              <span><i className="good" /> Good</span>
-              <span><i className="moderate" /> Moderate</span>
-              <span><i className="poor" /> Poor</span>
-              <span><i className="severe" /> Very poor</span>
+              <span>
+                <i className="good" />
+                Good
+              </span>
+
+              <span>
+                <i className="moderate" />
+                Moderate
+              </span>
+
+              <span>
+                <i className="poor" />
+                Poor
+              </span>
+
+              <span>
+                <i className="severe" />
+                Very poor
+              </span>
             </div>
-            <div className="map-stage"><IndiaMap /><div className="map-stamp"><Satellite size={13} /> INDIA / SPATIAL VIEW</div></div>
-            <div className="map-bottom"><span><MapPin size={12} /> Interactive map</span><span>OpenStreetMap · Sample AQI markers</span></div>
+
+            <div className="map-stage">
+              <IndiaMap />
+
+              <div className="map-stamp">
+                <Satellite size={13} />
+                INDIA / SPATIAL VIEW
+              </div>
+            </div>
+
+            <div className="map-bottom">
+              <span>
+                <MapPin size={12} />
+                Interactive map
+              </span>
+
+              <span>OpenStreetMap · Sample AQI markers</span>
+            </div>
           </div>
 
+          {/* RIGHT-SIDE INTELLIGENCE */}
           <aside className="side-stack">
+            {/* TREND CHART */}
             <div className="trend-feature panel">
               <div className="panel-head">
-                <div><span className="panel-kicker">TEMPORAL SIGNAL</span><h3>Pollution trend</h3></div>
+                <div>
+                  <span className="panel-kicker">
+                    TEMPORAL SIGNAL
+                  </span>
+                  <h3>Pollution trend</h3>
+                </div>
+
                 <span className="tiny-index">FIG. 01</span>
               </div>
-              <div className="trend-number"><strong>184</strong><span>Sample AQI</span><b>+8.2% <small>illustrative</small></b></div>
+
+              <div className="trend-number">
+                <strong>184</strong>
+                <span>Sample AQI</span>
+                <b>
+                  +8.2%
+                  <small>illustrative</small>
+                </b>
+              </div>
+
               <div className="periods">
-                {["6H", "12H", "24H", "7D"].map(p => (
-                  <button key={p} onClick={() => setPeriod(p)} className={period === p ? "period-on" : ""}>{p}</button>
+                {["6H", "12H", "24H", "7D"].map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPeriod(p)}
+                    className={period === p ? "period-on" : ""}
+                    aria-pressed={period === p}
+                  >
+                    {p}
+                  </button>
                 ))}
               </div>
+
               <div className="trend-chart">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={trendData}>
                     <defs>
-                      <linearGradient id="atmosFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#d84002" stopOpacity={0.28} />
-                        <stop offset="100%" stopColor="#d84002" stopOpacity={0} />
+                      <linearGradient
+                        id="atmosFill"
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="1"
+                      >
+                        <stop
+                          offset="0%"
+                          stopColor="#d84002"
+                          stopOpacity={0.28}
+                        />
+
+                        <stop
+                          offset="100%"
+                          stopColor="#d84002"
+                          stopOpacity={0}
+                        />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid stroke="rgba(150,150,150,.2)" strokeDasharray="2 5" vertical={false} />
-                    <XAxis dataKey="time" tick={{ fill: "var(--chart-label, #858b91)", fontSize: 9 }} axisLine={false} tickLine={false} />
+
+                    <CartesianGrid
+                      stroke="rgba(150,150,150,.2)"
+                      strokeDasharray="2 5"
+                      vertical={false}
+                    />
+
+                    <XAxis
+                      dataKey="time"
+                      tick={{
+                        fill: "var(--chart-label, #858b91)",
+                        fontSize: 9,
+                      }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+
                     <YAxis hide domain={[0, 220]} />
-                    <Tooltip contentStyle={{ background: "var(--tooltip-bg, #15191d)", border: "1px solid var(--tooltip-border, #41474a)", borderRadius: 8, color: "var(--tooltip-text, #f2f1e9)", fontSize: 11 }} />
-                    <Area type="monotone" dataKey="aqi" stroke="var(--chart-line, #d84002)" strokeWidth={2} fill="url(#atmosFill)" />
+
+                    <Tooltip
+                      contentStyle={{
+                        background: "var(--tooltip-bg, #15191d)",
+                        border:
+                          "1px solid var(--tooltip-border, #41474a)",
+                        borderRadius: 8,
+                        color: "var(--tooltip-text, #f2f1e9)",
+                        fontSize: 11,
+                      }}
+                    />
+
+                    <Area
+                      type="monotone"
+                      dataKey="aqi"
+                      stroke="var(--chart-line, #d84002)"
+                      strokeWidth={2}
+                      fill="url(#atmosFill)"
+                    />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
-              <div className="chart-note">SIMULATED VALUES · NOT HISTORICAL OBSERVATIONS</div>
+
+              <div className="chart-note">
+                SIMULATED VALUES · NOT HISTORICAL OBSERVATIONS
+              </div>
             </div>
 
+            {/* FORECAST CARD */}
             <div className="forecast-teaser">
-              <div className="forecast-icon"><Activity size={19} /></div>
-              <div><span>LOOKING AHEAD</span><strong>48-hour forecast</strong><small>Forecast model integration pending</small></div>
+              <div className="forecast-icon">
+                <Activity size={19} />
+              </div>
+
+              <div>
+                <span>LOOKING AHEAD</span>
+                <strong>48-hour forecast</strong>
+                <small>Forecast model integration pending</small>
+              </div>
+
               <ArrowUpRight size={17} />
             </div>
           </aside>
         </section>
 
-        <section className="section-heading lower-heading">
+        {/* INTELLIGENCE SECTION */}
+        <section
+          className="section-heading lower-heading"
+          id="intelligence-section"
+        >
           <div>
             <span className="section-kicker">02 / INTELLIGENCE</span>
-            <h2>Signals worth <em>watching.</em></h2>
+            <h2>
+              Signals worth <em>watching.</em>
+            </h2>
           </div>
-          <p>Regional comparisons and monitoring events.<br />Sample content for interface demonstration.</p>
+
+          <p>
+            Regional comparisons and monitoring events.
+            <br />
+            Sample content for interface demonstration.
+          </p>
         </section>
 
         <section className="lower-grid">
+          {/* STATE-WISE COMPARISON */}
           <div className="panel states-panel">
             <div className="panel-head">
-              <div><span className="panel-kicker">REGIONAL COMPARISON</span><h3>State-wise air quality</h3></div>
+              <div>
+                <span className="panel-kicker">
+                  REGIONAL COMPARISON
+                </span>
+                <h3>State-wise air quality</h3>
+              </div>
+
               <span className="tiny-index">06 REGIONS</span>
             </div>
+
             <div className="state-table">
               {states.map((state, i) => (
                 <div className="state-line" key={state.name}>
-                  <span className="state-no">{String(i + 1).padStart(2, "0")}</span>
+                  <span className="state-no">
+                    {String(i + 1).padStart(2, "0")}
+                  </span>
+
                   <strong>{state.name}</strong>
-                  <div className="state-track"><i className={`fill-${state.tone}`} style={{ width: `${state.value / 350 * 100}%` }} /></div>
+
+                  <div className="state-track">
+                    <i
+                      className={`fill-${state.tone}`}
+                      style={{
+                        width: `${(state.value / 350) * 100}%`,
+                      }}
+                    />
+                  </div>
+
                   <b>{state.value}</b>
-                  <span className={`state-tag tag-${state.tone}`}>{state.status}</span>
+
+                  <span className={`state-tag tag-${state.tone}`}>
+                    {state.status}
+                  </span>
                 </div>
               ))}
             </div>
-            <div className="chart-note">SAMPLE VALUES · CATEGORY LABELS ARE ILLUSTRATIVE</div>
+
+            <div className="chart-note">
+              SAMPLE VALUES · CATEGORY LABELS ARE ILLUSTRATIVE
+            </div>
           </div>
 
+          {/* INTELLIGENCE FEED */}
           <div className="panel events-panel">
             <div className="panel-head">
-              <div><span className="panel-kicker">MONITORING LOG</span><h3>Intelligence feed</h3></div>
+              <div>
+                <span className="panel-kicker">MONITORING LOG</span>
+                <h3>Intelligence feed</h3>
+              </div>
+
               <span className="event-count">03 EVENTS</span>
             </div>
+
             <div className="event-list">
-              {events.map(({ title, place, note, time, tone, icon: Icon }) => (
-                <div className="event-row" key={title}>
-                  <span className={`event-symbol ${tone}`}><Icon size={16} /></span>
-                  <div className="event-copy"><strong>{title}</strong><span>{place}</span><small>{note}</small></div>
-                  <time>{time}</time>
-                </div>
-              ))}
+              {events.map(
+                ({ title, place, note, time, tone, icon: Icon }) => (
+                  <div className="event-row" key={title}>
+                    <span className={`event-symbol ${tone}`}>
+                      <Icon size={16} />
+                    </span>
+
+                    <div className="event-copy">
+                      <strong>{title}</strong>
+                      <span>{place}</span>
+                      <small>{note}</small>
+                    </div>
+
+                    <time>{time}</time>
+                  </div>
+                )
+              )}
             </div>
-            <button className="feed-link" onClick={() => setActive("Intelligence")}>
-              Open intelligence centre <ArrowRight size={15} />
-            </button>
+
+            <a className="feed-link" href="#intelligence-section">
+              Open intelligence centre
+              <ArrowRight size={15} />
+            </a>
           </div>
         </section>
 
+        {/* FOOTER */}
         <footer className="site-footer">
-          <span><ShieldCheck size={14} /> Data provenance matters. Verify before making decisions.</span>
-          <span>ATMOSIQ — BUILT FOR INDIA <b>✳</b></span>
+          <span>
+            <ShieldCheck size={14} />
+            Data provenance matters. Verify before making decisions.
+          </span>
+
+          <span>
+            ATMOSIQ — BUILT FOR INDIA <b>✳</b>
+          </span>
         </footer>
       </div>
     </main>
