@@ -202,13 +202,20 @@ export default function HumanImpactSection({
     Number.isFinite(forecastValue) &&
     forecastBaseline
   ) {
-    const difference = forecastValue - forecastBaseline.value;
-    forecastDirection =
-      difference > 0
-        ? "The 48-hour prediction is higher than the latest matching station observation."
-        : difference < 0
-          ? "The 48-hour prediction is lower than the latest matching station observation."
-          : "The 48-hour prediction matches the latest matching station observation.";
+    const sameInputObservation =
+      forecastPrediction?.input_timestamp &&
+      new Date(forecastPrediction.input_timestamp).getTime() ===
+        new Date(forecastBaseline.observed_at).getTime();
+
+    if (sameInputObservation) {
+      const difference = forecastValue - forecastBaseline.value;
+      forecastDirection =
+        difference > 0
+          ? "The 48-hour prediction is higher than the observation used as its baseline."
+          : difference < 0
+            ? "The 48-hour prediction is lower than the observation used as its baseline."
+            : "The 48-hour prediction matches the observation used as its baseline.";
+    }
   }
 
   return (
