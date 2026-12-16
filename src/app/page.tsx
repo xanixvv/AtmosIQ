@@ -4,6 +4,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import Header from "@/components/Header";
+import HumanImpactSection from "@/components/HumanImpactSection";
 
 import {
   Activity,
@@ -119,6 +120,15 @@ type ForecastData = {
   horizon_hours?: number;
   reason?: string;
   message?: string;
+  forecast?: {
+    pollutant?: string;
+    predicted_value?: number;
+    unit?: string;
+    horizon_hours?: number;
+    prediction_for?: string;
+    input_timestamp?: string;
+    model?: string;
+  };
 };
 
 type ModelPerformance = {
@@ -873,6 +883,12 @@ export default function Home() {
             </div>
           </aside>
         </section>
+
+        <HumanImpactSection
+          stations={data.stations}
+          loading={loading}
+          forecast={data.forecast}
+        />
 
         {/* INTELLIGENCE */}
         <section
