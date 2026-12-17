@@ -156,10 +156,34 @@ def predict_pm10_48h(model, station_id, observations, weather):
 def predict_pm25_48h(observations):
     """PM2.5 persistence baseline using the latest valid observation."""
 
-    _, timestamps, values = _validated_history(observations)
+    if not observations:
+        raise ValueError("At least one PM2.5 observation is required.")
 
-    latest_timestamp = timestamps[-1]
-    prediction = float(values[-1])
+    valid_observations = []
+
+    for item in observations:
+        try:
+            timestamp = datetime.fromisoformat(item["observed_at"])
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=IST)
+            else:
+                timestamp = timestamp.astimezone(IST)
+
+            value = float(item["value"])
+            if not np.isfinite(value) or value < 0:
+                continue
+
+            valid_observations.append((timestamp, value))
+        except (KeyError, TypeError, ValueError):
+            continue
+
+    if not valid_observations:
+        raise ValueError("No valid PM2.5 observations are available.")
+
+    latest_timestamp, prediction = max(
+        valid_observations,
+        key=lambda observation: observation[0]
+    )
 
     return {
         "pollutant": "PM2.5",
