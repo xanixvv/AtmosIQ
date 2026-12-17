@@ -222,12 +222,11 @@ export default function HumanImpactSection({
     <section className="human-impact-section" id="human-impact-section">
       <div className="section-heading lower-heading">
         <div>
-          <span className="section-kicker">02 / AIR QUALITY &amp; HUMAN IMPACT</span>
-          <h2>How does the air we breathe <em>affect us?</em></h2>
+          <span className="section-kicker">02 / PEOPLE, PARTICLES &amp; PUBLIC HEALTH</span>
+          <h2>The air around us. <em>The impact within us.</em></h2>
         </div>
         <p>
-          Understand the potential health implications of air pollution and
-          discover how environmental conditions can influence everyday life.
+          Follow the journey from airborne particles to human health. Explore the science, the communities that may be more vulnerable, and practical ways to reduce exposure.
         </p>
       </div>
 
