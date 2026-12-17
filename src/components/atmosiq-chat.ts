@@ -10,6 +10,7 @@ type ChatResponse = {
   model?: string;
   data_source?: string;
   data_sources?: string[];
+  data_retrieved_at?: string;
   forecast_status?: string;
   air_quality_status?: string;
   firewatch_status?: string;
@@ -43,7 +44,11 @@ export async function generateAtmosIQReply(
       const detail =
         result.detail || `Backend returned HTTP ${response.status}`;
 
-      throw new Error(detail);
+      throw new Error(
+        typeof detail === "string"
+          ? detail
+          : JSON.stringify(detail)
+      );
     }
 
     const chatResult = result as ChatResponse;
@@ -58,9 +63,7 @@ export async function generateAtmosIQReply(
 
     return [
       "I couldn't generate a response from AtmosIQ Intelligence.",
-      error instanceof Error
-        ? error.message
-        : "Unknown error.",
+      error instanceof Error ? error.message : "Unknown error.",
       "",
       "Please check that the FastAPI backend and Gemini service are running.",
     ].join("\n");

@@ -47,6 +47,11 @@ const navigation = {
       description: "Explore environmental signals",
       label: "Intelligence",
     },
+    {
+      title: "Human Impact",
+      description: "Understand health and everyday implications",
+      label: "Human Impact",
+    },
   ],
 };
 
@@ -138,7 +143,7 @@ export default function Header({
                     (menu === "Monitor" &&
                       ["Overview", "Live air", "Station Network"].includes(active)) ||
                     (menu === "Explore" &&
-                      ["Forecast", "FireWatch", "Intelligence"].includes(active))
+                      ["Forecast", "FireWatch", "Intelligence", "Human Impact"].includes(active))
                       ? "selected"
                       : ""
                   }`}

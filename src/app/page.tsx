@@ -4,6 +4,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import Header from "@/components/Header";
+import HumanImpactSection from "@/components/HumanImpactSection";
 
 import {
   Activity,
@@ -11,7 +12,6 @@ import {
   ArrowUpRight,
   ArrowRight,
   ChevronRight,
-  Cloud,
   Radio,
   Satellite,
   ShieldCheck,
@@ -21,8 +21,6 @@ import {
   Flame,
   RefreshCw,
   Database,
-  TrendingUp,
-  Info,
 } from "lucide-react";
 
 import {
@@ -119,6 +117,24 @@ type ForecastData = {
   horizon_hours?: number;
   reason?: string;
   message?: string;
+
+  // Nested forecast response used by Human Impact Insights.
+  forecast?: {
+    pollutant?: string;
+    predicted_value?: number;
+    unit?: string;
+    horizon_hours?: number;
+    prediction_for?: string;
+    input_timestamp?: string;
+    model?: string;
+  };
+
+  // Retained for compatibility with flat forecast responses.
+  predicted_value?: number;
+  unit?: string;
+  prediction_for?: string;
+  input_timestamp?: string;
+  model?: string;
 };
 
 type ModelPerformance = {
@@ -162,7 +178,6 @@ type DashboardData = {
   performance: ModelPerformance | null;
   modelStatus: ModelStatus | null;
 };
-
 
 async function apiGet<T>(endpoint: string): Promise<T> {
   const response = await fetch(`${API_BASE}${endpoint}`, {
@@ -209,19 +224,6 @@ function freshnessLabel(value?: string) {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-function freshnessClass(value?: string) {
-  switch (value) {
-    case "fresh":
-      return "good";
-    case "delayed":
-      return "moderate";
-    case "stale":
-      return "poor";
-    default:
-      return "severe";
-  }
-}
-
 function Metric({
   label,
   value,
@@ -257,17 +259,18 @@ export default function Home() {
     stations: [],
     firewatch: null,
     history: null,
+    historyError: null,
     forecast: null,
     performance: null,
-    historyError: null,
     modelStatus: null,
   });
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [period, setPeriod] = useState("24H");
+  const [period, setPeriod] = useState("24");
   const [activeNavigation, setActiveNavigation] = useState("Overview");
+
   async function loadDashboard(isRefresh = false) {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
@@ -302,13 +305,7 @@ export default function Home() {
         throw new Error("Unable to retrieve XKDR station observations.");
       }
 
-      // Use the newest available station observation to select
-      // a real historical date for the chart.
-      
-      // Fetch a genuine seven-day historical window.
-      let history: HistoryResponse | null = null;
-      let historyError: string | null = null;
-
+      // Select a station with an actual PM2.5 observation.
       const chartStation =
         stations.find(
           (station) => station.station_id === "site_162"
@@ -320,6 +317,11 @@ export default function Home() {
       const chartObservation =
         chartStation?.observations["PM2.5"];
 
+      let history: HistoryResponse | null = null;
+      let historyError: string | null = null;
+
+      // Fetch a genuine seven-day historical window based on
+      // the latest available observation date.
       if (chartStation && chartObservation?.observed_at) {
         const endDate = chartObservation.observed_at.slice(0, 10);
 
@@ -399,8 +401,9 @@ export default function Home() {
     [data.stations]
   );
 
-  const pm25Values = stationsWithPM25
-    .map((station) => station.observations["PM2.5"]!.value);
+  const pm25Values = stationsWithPM25.map(
+    (station) => station.observations["PM2.5"]!.value
+  );
 
   const pm10Values = data.stations
     .filter((station) => station.observations.PM10 !== null)
@@ -423,18 +426,17 @@ export default function Home() {
     )
   ).length;
 
-  
   const chartData = useMemo(() => {
     if (!data.history?.observations) return [];
 
     const observations = data.history.observations;
 
     const filtered =
-      period === "6H"
+      period === "6"
         ? observations.slice(-6)
-        : period === "12H"
+        : period === "12"
           ? observations.slice(-12)
-          : period === "24H"
+          : period === "24"
             ? observations.slice(-24)
             : observations;
 
@@ -449,7 +451,7 @@ export default function Home() {
       ),
       value: item.value,
     }));
-  }, [data.history, period]); 
+  }, [data.history, period]);
 
   const latestHistoryTime =
     data.history?.observations?.length
@@ -482,12 +484,13 @@ export default function Home() {
       item.model === "Weather XGBoost"
   );
 
-  const forecastReady =
-    data.forecast?.status === "success";
+  const forecastValue =
+    data.forecast?.forecast?.predicted_value ??
+    data.forecast?.predicted_value;
 
-  const retrievedAt = data.stations.length
-    ? data.stations[0]
-    : null;
+  const forecastReady =
+    data.forecast?.status === "success" &&
+    typeof forecastValue === "number";
 
   const newestObservation = data.stations
     .flatMap((station) =>
@@ -499,44 +502,51 @@ export default function Home() {
         new Date(b.observed_at).getTime() -
         new Date(a.observed_at).getTime()
     )[0];
-    function handleNavigation(label: string) {
-  const targets: Record<string, string> = {
-    Overview: "overview-section",
-    "Live air": "station-overview",
-    "Station Network": "station-overview",
-    Forecast: "forecast-section",
-    FireWatch: "firewatch-section",
-    Intelligence: "intelligence-section",
-    About: "about-section",
-  };
 
-  setActiveNavigation(label);
+  function handleNavigation(label: string) {
+    const targets: Record<string, string> = {
+      Overview: "overview-section",
+      "Live air": "station-overview",
+      "Station Network": "station-overview",
+      Forecast: "forecast-section",
+      FireWatch: "firewatch-section",
+      "Human Impact": "human-impact-section",
+      Intelligence: "intelligence-section",
+      About: "about-section",
+    };
 
-  const target = document.getElementById(targets[label] || "overview-section");
+    setActiveNavigation(label);
 
-  target?.scrollIntoView({
-    behavior: "smooth",
-    block: "start",
-  });
-}
+    const target = document.getElementById(
+      targets[label] || "overview-section"
+    );
+
+    target?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  }
+
   return (
     <main className="atmos-shell">
       <Header
-  active={activeNavigation}
-  onNavigate={handleNavigation}
-/>
+        active={activeNavigation}
+        onNavigate={handleNavigation}
+      />
 
       <div className="backdrop-grid" aria-hidden="true" />
 
-      <div className="page-wrap"id="overview-section">
+      <div className="page-wrap" id="overview-section">
         {/* TOP INFORMATION */}
         <div className="overline-row">
           <div className="crumb">
             <ChevronRight size={12} />
           </div>
+
           <div className="snapshot">
             <Clock3 size={12} />
-            LATEST OBSERVATION · {formatTime(newestObservation?.observed_at)}
+            LATEST OBSERVATION ·{" "}
+            {formatTime(newestObservation?.observed_at)}
           </div>
         </div>
 
@@ -572,7 +582,6 @@ export default function Home() {
 
           {/* HERO STATUS */}
           <div className="hero-visual">
-
             <div className="aqi-orbit">
               <div className="orbit orbit-one" />
               <div className="orbit orbit-two" />
@@ -589,7 +598,11 @@ export default function Home() {
 
                 <span className="aqi-status">
                   <i />
-                  {loading ? "LOADING" : "CONNECTED"}
+                  {loading
+                    ? "LOADING"
+                    : data.stations.length > 0
+                      ? "DATA RECEIVED"
+                      : "UNAVAILABLE"}
                 </span>
 
                 <small>Ground monitoring network</small>
@@ -611,7 +624,11 @@ export default function Home() {
               </span>
 
               <strong>
-                {loading ? "LOADING" : "API CONNECTED"}
+                {loading
+                  ? "LOADING"
+                  : data.stations.length > 0
+                    ? "OBSERVATIONS RECEIVED"
+                    : "DATA UNAVAILABLE"}
               </strong>
             </div>
           </div>
@@ -625,9 +642,11 @@ export default function Home() {
 
           <div>
             <strong>
-              {error ? "Data retrieval issue" : staleCount > 0
-                ? "Historical observations — stale data"
-                : "Observation freshness"}
+              {error
+                ? "Data retrieval issue"
+                : staleCount > 0
+                  ? "Historical observations — stale data"
+                  : "Observation freshness"}
             </strong>
 
             <span>
@@ -689,12 +708,21 @@ export default function Home() {
 
           <Metric
             label="FORECAST HORIZON"
-            value="48"
-            unit="H"
+            value={
+              forecastReady
+                ? String(
+                    data.forecast?.forecast?.horizon_hours ??
+                      data.forecast?.horizon_hours ??
+                      48
+                  )
+                : "—"
+            }
+            unit={forecastReady ? "H" : undefined}
             note={
               forecastReady
-                ? "Forecast endpoint returned predictions"
-                : "Live inference currently unavailable"
+                ? "Forecast prediction available"
+                : data.forecast?.message ||
+                  "Live forecast inference currently unavailable"
             }
             tone="blue"
           />
@@ -789,10 +817,13 @@ export default function Home() {
 
               <div className="trend-number">
                 <strong>
-                {typeof chartData[chartData.length - 1]?.value === "number"
-                  ? chartData[chartData.length - 1].value.toFixed(1)
-                  : "—"}
-              </strong>
+                  {typeof chartData[chartData.length - 1]?.value ===
+                  "number"
+                    ? chartData[
+                        chartData.length - 1
+                      ].value.toFixed(1)
+                    : "—"}
+                </strong>
 
                 <span>µg/m³ · PM2.5</span>
 
@@ -803,15 +834,22 @@ export default function Home() {
               </div>
 
               <div className="periods">
-                {["6H", "12H", "24H", "7D"].map((p) => (
+                {[
+                  { value: "6", label: "6 OBS" },
+                  { value: "12", label: "12 OBS" },
+                  { value: "24", label: "24 OBS" },
+                  { value: "7D", label: "7D" },
+                ].map((item) => (
                   <button
-                    key={p}
+                    key={item.value}
                     type="button"
-                    onClick={() => setPeriod(p)}
-                    className={period === p ? "period-on" : ""}
-                    aria-pressed={period === p}
+                    onClick={() => setPeriod(item.value)}
+                    className={
+                      period === item.value ? "period-on" : ""
+                    }
+                    aria-pressed={period === item.value}
                   >
-                    {p}
+                    {item.label}
                   </button>
                 ))}
               </div>
@@ -866,7 +904,8 @@ export default function Home() {
                         ]}
                         contentStyle={{
                           background: "var(--tooltip-bg, #15191d)",
-                          border: "1px solid var(--tooltip-border, #41474a)",
+                          border:
+                            "1px solid var(--tooltip-border, #41474a)",
                           borderRadius: 8,
                           color: "var(--tooltip-text, #f2f1e9)",
                           fontSize: 11,
@@ -923,13 +962,20 @@ export default function Home() {
           </aside>
         </section>
 
+        {/* HUMAN IMPACT & HEALTH INSIGHTS */}
+        <HumanImpactSection
+          stations={data.stations}
+          loading={loading}
+          forecast={data.forecast}
+        />
+
         {/* INTELLIGENCE */}
         <section
           className="section-heading lower-heading"
           id="intelligence-section"
         >
           <div>
-            <span className="section-kicker">02 / INTELLIGENCE</span>
+            <span className="section-kicker">03 / INTELLIGENCE</span>
             <h2>
               Signals worth <em>watching.</em>
             </h2>
@@ -964,14 +1010,15 @@ export default function Home() {
                 const freshness = pm25?.freshness;
 
                 return (
-                  <div className="state-line" key={station.station_id}>
+                  <div
+                    className="state-line"
+                    key={station.station_id}
+                  >
                     <span className="state-no">
                       {String(i + 1).padStart(2, "0")}
                     </span>
 
-                    <strong>
-                      {station.city}
-                    </strong>
+                    <strong>{station.city}</strong>
 
                     <div className="state-track">
                       <i
@@ -997,19 +1044,21 @@ export default function Home() {
 
                     <b>
                       {typeof pm25?.value === "number"
-                    ? pm25.value.toFixed(1)
-                    : "—"}
+                        ? pm25.value.toFixed(1)
+                        : "—"}
                     </b>
 
-                    <span className={`state-tag ${
-                      freshness === "fresh"
-                        ? "tag-green"
-                        : freshness === "delayed"
-                          ? "tag-yellow"
-                          : freshness === "stale"
-                            ? "tag-orange"
-                            : "tag-red"
-                    }`}>
+                    <span
+                      className={`state-tag ${
+                        freshness === "fresh"
+                          ? "tag-green"
+                          : freshness === "delayed"
+                            ? "tag-yellow"
+                            : freshness === "stale"
+                              ? "tag-orange"
+                              : "tag-red"
+                      }`}
+                    >
                       {freshnessLabel(freshness)}
                     </span>
                   </div>
@@ -1062,7 +1111,8 @@ export default function Home() {
                     </span>
 
                     <small>
-                      {detection.satellite} · Confidence: {detection.confidence}
+                      {detection.satellite} · Confidence:{" "}
+                      {detection.confidence}
                       {detection.frp_mw !== null
                         ? ` · FRP ${detection.frp_mw.toFixed(2)} MW`
                         : ""}
@@ -1094,7 +1144,7 @@ export default function Home() {
         {/* MODEL PERFORMANCE */}
         <section className="section-heading lower-heading">
           <div>
-            <span className="section-kicker">03 / MACHINE LEARNING</span>
+            <span className="section-kicker">04 / MACHINE LEARNING</span>
             <h2>
               Research meets <em>prediction.</em>
             </h2>
@@ -1194,11 +1244,11 @@ export default function Home() {
                 </span>
 
                 <div className="event-copy">
-                  <strong>
-                    Deployed model artifacts
-                  </strong>
+                  <strong>Deployed model artifacts</strong>
                   <span>
-                    {data.modelStatus?.deployment?.deployed_model_count ?? "—"} reported
+                    {data.modelStatus?.deployment
+                      ?.deployed_model_count ?? "—"}{" "}
+                    reported
                   </span>
                 </div>
               </div>
@@ -1209,11 +1259,10 @@ export default function Home() {
                 </span>
 
                 <div className="event-copy">
-                  <strong>
-                    PM10 Weather XGBoost
-                  </strong>
+                  <strong>PM10 Weather XGBoost</strong>
                   <span>
-                    {data.modelStatus?.deployment?.pm10_weather_xgboost_loaded
+                    {data.modelStatus?.deployment
+                      ?.pm10_weather_xgboost_loaded
                       ? "Model artifact loaded"
                       : "Not confirmed loaded"}
                   </span>
@@ -1226,11 +1275,10 @@ export default function Home() {
                 </span>
 
                 <div className="event-copy">
-                  <strong>
-                    Live forecast inference
-                  </strong>
+                  <strong>Live forecast inference</strong>
                   <span>
-                    {data.modelStatus?.deployment?.forecast_inference_ready
+                    {data.modelStatus?.deployment
+                      ?.forecast_inference_ready
                       ? "Reported ready"
                       : "Not confirmed production-ready"}
                   </span>
@@ -1239,7 +1287,8 @@ export default function Home() {
             </div>
 
             <div className="chart-note">
-              {data.modelStatus?.deployment?.forecast_readiness_note ||
+              {data.modelStatus?.deployment
+                ?.forecast_readiness_note ||
                 "Production readiness information unavailable."}
             </div>
           </div>
