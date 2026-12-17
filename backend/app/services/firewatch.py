@@ -1,4 +1,3 @@
-
 from datetime import datetime, timezone
 from io import StringIO
 from math import asin, cos, radians, sin, sqrt
@@ -89,13 +88,12 @@ def _parse_detection(row, source):
         "frp_mw": float(frp) if pd.notna(frp) else None,
         "brightness": (
             float(row["bright_ti4"])
-            if "bright_ti4" in row.index
-            and pd.notna(row["bright_ti4"])
+            if pd.notna(row.get("bright_ti4"))
             else None
         ),
         "daynight": (
             str(row["daynight"])
-            if "daynight" in row.index
+            if row.get("daynight") is not None
             else None
         ),
         "source": source,
@@ -103,19 +101,25 @@ def _parse_detection(row, source):
     }
 
 
-def _fetch_source(source, days):
+KEEP_COLUMNS = REQUIRED_COLUMNS | {"bright_ti4", "daynight"}
+
+
+def _fetch_source(source, days, bounds=None):
     url = (
         f"{FIRMS_BASE_URL}/area/csv/"
         f"{FIRMS_MAP_KEY}/{source}/{INDIA_BBOX}/{days}"
     )
 
-    response = requests.get(url, timeout=45)
+    response = requests.get(url, timeout=(5, 30))
     response.raise_for_status()
 
     if not response.text.strip():
         return []
 
-    df = pd.read_csv(StringIO(response.text))
+    df = pd.read_csv(
+        StringIO(response.text),
+        usecols=lambda column: column in KEEP_COLUMNS,
+    )
 
     if df.empty:
         return []
@@ -128,9 +132,17 @@ def _fetch_source(source, days):
             f"missing columns: {sorted(missing)}"
         )
 
+    # Drop detections far from every station before any per-row work.
+    if bounds is not None:
+        south, north, west, east = bounds
+        df = df[
+            df["latitude"].between(south, north)
+            & df["longitude"].between(west, east)
+        ]
+
     detections = []
 
-    for _, row in df.iterrows():
+    for row in df.to_dict("records"):
         try:
             detection = _parse_detection(row, source)
 
@@ -141,6 +153,22 @@ def _fetch_source(source, days):
             continue
 
     return detections
+
+
+def _station_bounds(stations, radius_km):
+    """Bounding box (south, north, west, east) around all stations."""
+    lat_margin = radius_km / 111.0 + 0.1
+    lats = [float(st["latitude"]) for st in stations]
+    lons = [float(st["longitude"]) for st in stations]
+    # Widest longitude margin occurs at the lowest latitude.
+    lon_margin = radius_km / (111.0 * max(cos(radians(min(abs(x) for x in lats))), 0.2)) + 0.1
+
+    return (
+        min(lats) - lat_margin,
+        max(lats) + lat_margin,
+        min(lons) - lon_margin,
+        max(lons) + lon_margin,
+    )
 
 
 def _fetch_fire_detections_uncached(days=1, radius_km=100):
@@ -156,11 +184,12 @@ def _fetch_fire_detections_uncached(days=1, radius_km=100):
         raise ValueError("Radius must be between 1 and 250 km.")
 
     stations = get_stations()
+    bounds = _station_bounds(stations, radius_km)
     all_detections = []
 
     for source in FIRMS_SOURCES:
         all_detections.extend(
-            _fetch_source(source, days)
+            _fetch_source(source, days, bounds)
         )
 
     # Remove duplicate detections across feeds.
@@ -255,6 +284,7 @@ def _fetch_fire_detections_uncached(days=1, radius_km=100):
 _CACHE_TTL_SECONDS = 600
 _FIREWATCH_CACHE = {}
 _FIREWATCH_CACHE_LOCK = threading.Lock()
+_FIREWATCH_FETCH_LOCK = threading.Lock()
 
 
 def _parse_detection_time(value):
@@ -394,7 +424,8 @@ def cluster_hotspots(detections, cluster_radius_km=5.0):
             confidence[label] = confidence.get(label, 0) + 1
 
         station_ids = [
-            item.get("nearest_station_id")
+            (item.get("nearest_station") or {}).get("station_id")
+            or item.get("nearest_station_id")
             or item.get("station_id")
             for item in members
         ]
@@ -430,43 +461,57 @@ def cluster_hotspots(detections, cluster_radius_km=5.0):
     return clusters
 
 
+def _get_cached(cache_key):
+    with _FIREWATCH_CACHE_LOCK:
+        cached = _FIREWATCH_CACHE.get(cache_key)
+
+        if cached and time.monotonic() - cached["timestamp"] < _CACHE_TTL_SECONDS:
+            return copy.deepcopy(cached["data"])
+
+    return None
+
+
 def fetch_fire_detections(days=1, radius_km=100):
     """
     Cached FireWatch entry point.
     Returns raw detections and derived hotspot clusters.
     """
     cache_key = (int(days), float(radius_km))
-    now = time.monotonic()
 
-    with _FIREWATCH_CACHE_LOCK:
-        cached = _FIREWATCH_CACHE.get(cache_key)
+    hit = _get_cached(cache_key)
+    if hit is not None:
+        return hit
 
-        if cached and now - cached["timestamp"] < _CACHE_TTL_SECONDS:
-            return copy.deepcopy(cached["data"])
+    # Single-flight: concurrent callers wait for one download.
+    with _FIREWATCH_FETCH_LOCK:
+        hit = _get_cached(cache_key)
+        if hit is not None:
+            return hit
 
-    result = _fetch_fire_detections_uncached(
-        days=days,
-        radius_km=radius_km,
-    )
+        result = _fetch_fire_detections_uncached(
+            days=days,
+            radius_km=radius_km,
+        )
 
-    detections = result.get("detections", [])
+        detections = result.get("detections", [])
 
-    result["clusters"] = cluster_hotspots(detections)
-    result["cluster_count"] = len(result["clusters"])
-    result["station_activity"] = build_station_activity(
-    detections,
-    result["clusters"],
-)
-    result["cluster_radius_km"] = 5.0
-    result["cache_ttl_seconds"] = _CACHE_TTL_SECONDS
+        result["clusters"] = cluster_hotspots(detections)
+        result["cluster_count"] = len(result["clusters"])
+        result["station_activity"] = build_station_activity(
+            detections,
+            result["clusters"],
+        )
+        result["cluster_radius_km"] = 5.0
+        result["cache_ttl_seconds"] = _CACHE_TTL_SECONDS
 
-    with _FIREWATCH_CACHE_LOCK:
-        _FIREWATCH_CACHE[cache_key] = {
-            "timestamp": time.monotonic(),
-            "data": copy.deepcopy(result),
-        }
+        with _FIREWATCH_CACHE_LOCK:
+            _FIREWATCH_CACHE[cache_key] = {
+                "timestamp": time.monotonic(),
+                "data": copy.deepcopy(result),
+            }
 
-    return result
+        return result
+
 
 def build_station_activity(detections, clusters):
     """Build hotspot proximity indicators for every monitoring station."""
@@ -481,7 +526,8 @@ def build_station_activity(detections, clusters):
         station_detections = [
             detection
             for detection in detections
-            if detection.get("nearest_station_id") == station_id
+            if (detection.get("nearest_station") or {}).get("station_id")
+            == station_id
         ]
 
         station_clusters = [
@@ -510,7 +556,10 @@ def build_station_activity(detections, clusters):
 
         for detection in station_detections:
             try:
-                frp = float(detection.get("frp"))
+                raw_frp = detection.get("frp_mw")
+                if raw_frp is None:
+                    raw_frp = detection.get("frp")
+                frp = float(raw_frp)
                 if frp >= 0:
                     frp_values.append(frp)
             except (TypeError, ValueError):

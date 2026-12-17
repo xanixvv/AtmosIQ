@@ -1,8 +1,9 @@
-
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from io import StringIO
 import time
+import threading
+from concurrent.futures import ThreadPoolExecutor, wait
 
 import pandas as pd
 import requests
@@ -20,6 +21,11 @@ POLLUTANTS = ["PM2.5", "PM10"]
 
 CACHE = {"data": None, "expires_at": 0}
 CACHE_DURATION = 300
+FAILURE_CACHE_DURATION = 30
+FETCH_LOCK = threading.Lock()
+MAX_WORKERS = 6
+OVERALL_DEADLINE_SECONDS = 25
+LOOKBACK_DAYS = 7
 
 
 def get_stations():
@@ -71,7 +77,7 @@ def fetch_station_pollutant(station_id, pollutant):
     params = {
         "station": station_id,
         "parameter": pollutant,
-        "start": (now - timedelta(days=45)).strftime("%Y-%m-%d"),
+        "start": (now - timedelta(days=LOOKBACK_DAYS)).strftime("%Y-%m-%d"),
         "end": (now + timedelta(days=1)).strftime("%Y-%m-%d"),
         "agg": "hourly",
         "format": "csv",
@@ -81,7 +87,7 @@ def fetch_station_pollutant(station_id, pollutant):
         f"{XKDR_BASE_URL}/measurements",
         headers={"Authorization": f"Bearer {API_KEY}"},
         params=params,
-        timeout=35,
+        timeout=(5, 12),
     )
     response.raise_for_status()
 
@@ -119,14 +125,16 @@ def fetch_station_pollutant(station_id, pollutant):
     }
 
 
-def fetch_all_latest(force_refresh=False):
-    if (
-        not force_refresh
-        and CACHE["data"] is not None
-        and time.time() < CACHE["expires_at"]
-    ):
-        return CACHE["data"]
+def _timeout_placeholder(pollutant):
+    return {
+        "pollutant": pollutant,
+        "error": "Provider response timed out.",
+        "value": None,
+        "source": "XKDR",
+    }
 
+
+def _fetch_all_latest_uncached():
     stations = get_stations()
 
     def fetch_one(item):
@@ -149,10 +157,21 @@ def fetch_all_latest(force_refresh=False):
         for pollutant in POLLUTANTS
     ]
 
+    # Run provider calls in parallel, with a hard overall deadline so the
+    # request always finishes before Render's proxy gives up.
+    pool = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+    futures = [pool.submit(fetch_one, item) for item in tasks]
+    wait(futures, timeout=OVERALL_DEADLINE_SECONDS)
+
     observations = []
 
-    for item in tasks:
-        observations.append(fetch_one(item))
+    for future, (_, pollutant) in zip(futures, tasks):
+        if future.done():
+            observations.append(future.result())
+        else:
+            observations.append(_timeout_placeholder(pollutant))
+
+    pool.shutdown(wait=False, cancel_futures=True)
 
     results = []
 
@@ -168,14 +187,52 @@ def fetch_all_latest(force_refresh=False):
             "observations": station_observations,
         })
 
-    result = {
+    return {
         "source": "XKDR",
         "retrieved_at": datetime.now(IST).isoformat(),
         "stations": results,
         "count": len(results),
     }
 
-    CACHE["data"] = result
-    CACHE["expires_at"] = time.time() + CACHE_DURATION
 
-    return result
+def _has_any_value(result):
+    return any(
+        obs.get("value") is not None
+        for station in result["stations"]
+        for obs in station["observations"].values()
+    )
+
+
+def fetch_all_latest(force_refresh=False):
+    def cached():
+        if (
+            not force_refresh
+            and CACHE["data"] is not None
+            and time.time() < CACHE["expires_at"]
+        ):
+            return CACHE["data"]
+        return None
+
+    hit = cached()
+    if hit is not None:
+        return hit
+
+    # Single-flight: concurrent callers wait for one fetch, then reuse it.
+    with FETCH_LOCK:
+        hit = cached()
+        if hit is not None:
+            return hit
+
+        result = _fetch_all_latest_uncached()
+
+        # Do not pin a fully failed fetch in the cache for 5 minutes.
+        duration = (
+            CACHE_DURATION
+            if _has_any_value(result)
+            else FAILURE_CACHE_DURATION
+        )
+
+        CACHE["data"] = result
+        CACHE["expires_at"] = time.time() + duration
+
+        return result
