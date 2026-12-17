@@ -3960,3 +3960,102 @@ html[data-theme="dark"] .dropdown-panel {
   .impact-glass-card { transition: none; }
   .impact-glass-card:hover { transform: none; }
 }
+
+
+/* Human Impact — dedicated deep-dive experience */
+.human-impact-cta {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.25fr .75fr;
+  align-items: center;
+  gap: 30px;
+  min-height: 270px;
+  margin: 76px 0;
+  padding: clamp(25px, 4vw, 48px);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  backdrop-filter: blur(22px) saturate(135%);
+  -webkit-backdrop-filter: blur(22px) saturate(135%);
+  box-shadow: 0 15px 42px rgba(18, 42, 55, .07);
+}
+.human-impact-cta-copy { position: relative; z-index: 1; max-width: 650px; }
+.human-impact-cta h2 {
+  margin: 14px 0 12px;
+  color: var(--ink);
+  font-size: clamp(30px, 4.2vw, 49px);
+  line-height: 1.06;
+  letter-spacing: -1.8px;
+}
+.human-impact-cta h2 em,
+.human-impact-page-intro h1 em {
+  color: var(--lime);
+  font-family: var(--serif);
+  font-weight: 500;
+}
+.human-impact-cta p,
+.human-impact-page-intro p {
+  max-width: 570px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.85;
+}
+.human-impact-cta-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 24px;
+  margin-top: 13px;
+  padding: 13px 17px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+  font-size: 12px;
+  font-weight: 650;
+  text-decoration: none;
+  transition: transform .2s ease, border-color .2s ease, background .2s ease;
+}
+.human-impact-cta-link:hover { transform: translateY(-2px); border-color: var(--lime); }
+.human-impact-cta-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  width: min(100%, 270px);
+  aspect-ratio: 1;
+  border: 1px solid color-mix(in srgb, var(--lime) 25%, var(--line));
+  border-radius: 50%;
+  color: var(--lime);
+  background: radial-gradient(circle, color-mix(in srgb, var(--lime) 13%, transparent), transparent 68%);
+}
+.human-impact-cta-art > svg { filter: drop-shadow(0 0 22px color-mix(in srgb, var(--lime) 35%, transparent)); }
+.human-impact-cta-art small {
+  position: absolute;
+  bottom: 24px;
+  color: var(--muted);
+  font: 8px/1.7 var(--mono);
+  letter-spacing: 1.5px;
+  text-align: center;
+}
+.impact-orbit { position: absolute; inset: 12%; border: 1px dashed color-mix(in srgb, var(--lime) 38%, transparent); border-radius: 50%; }
+.impact-orbit-two { inset: 26%; transform: rotate(48deg) scaleX(.7); }
+.impact-particle { position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 16px var(--lime); }
+.particle-one { top: 17%; left: 25%; }
+.particle-two { right: 17%; top: 43%; width: 5px; height: 5px; }
+.particle-three { bottom: 22%; left: 24%; width: 6px; height: 6px; }
+.human-impact-page-wrap { padding-top: 112px; }
+.human-impact-back { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; text-decoration: none; }
+.human-impact-back:hover { color: var(--ink); }
+.human-impact-page-intro { max-width: 850px; margin: 35px 0 25px; }
+.human-impact-page-intro h1 { margin: 13px 0; color: var(--ink); font-size: clamp(42px, 7vw, 76px); line-height: .98; letter-spacing: -3px; }
+.human-impact-page .human-impact-section { margin-top: 32px; }
+.human-impact-page .human-impact-heading { display: none; }
+.human-impact-source-note { margin: 25px 0 65px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 10px; line-height: 1.8; }
+.human-impact-source-note p { margin: 5px 0 0; }
+@media (max-width: 720px) {
+  .human-impact-cta { grid-template-columns: 1fr; margin: 48px 0; }
+  .human-impact-cta-art { width: 190px; }
+  .human-impact-page-wrap { padding-top: 95px; }
+  .human-impact-page-intro h1 { letter-spacing: -1.8px; }
+}
