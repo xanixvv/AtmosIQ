@@ -1,4 +1,3 @@
-
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000";
 
@@ -106,8 +105,38 @@ export function getStations(): Promise<StationsResponse> {
   return fetchAPI<StationsResponse>("/api/stations");
 }
 
-export function getLatestAirQuality(): Promise<LatestAirQuality> {
-  return fetchAPI<LatestAirQuality>("/api/air-quality/latest");
+// A reading is only usable if it has a finite numeric value and a timestamp.
+// Anything else (error objects, null values) is normalised to null so the
+// UI never calls .toFixed() on a missing value.
+function cleanObservation(obs: unknown): Observation | null {
+  if (!obs || typeof obs !== "object") return null;
+
+  const candidate = obs as Partial<Observation>;
+
+  if (
+    typeof candidate.value !== "number" ||
+    !Number.isFinite(candidate.value) ||
+    typeof candidate.observed_at !== "string"
+  ) {
+    return null;
+  }
+
+  return candidate as Observation;
+}
+
+export async function getLatestAirQuality(): Promise<LatestAirQuality> {
+  const data = await fetchAPI<LatestAirQuality>("/api/air-quality/latest");
+
+  return {
+    ...data,
+    stations: (data.stations ?? []).map((station) => ({
+      ...station,
+      observations: {
+        "PM2.5": cleanObservation(station.observations?.["PM2.5"]),
+        PM10: cleanObservation(station.observations?.PM10),
+      },
+    })),
+  };
 }
 
 export function getFireWatchDetections(
