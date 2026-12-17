@@ -271,7 +271,7 @@ export default function Home() {
   const [period, setPeriod] = useState("24");
   const [activeNavigation, setActiveNavigation] = useState("Overview");
 
-  async function loadDashboard(isRefresh = false) {
+    async function loadDashboard(isRefresh = false) {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
 
@@ -281,9 +281,6 @@ export default function Home() {
       const results = await Promise.allSettled([
         getLatestAirQuality(),
         getFireWatchDetections(1, 100),
-        apiGet<ForecastData>(
-          "/api/forecast?station_id=site_162&pollutant=PM2.5"
-        ),
         apiGet<ModelPerformance>("/api/models/performance"),
         apiGet<ModelStatus>("/api/models/status"),
       ]);
@@ -291,28 +288,62 @@ export default function Home() {
       const latestResult = results[0];
       const fireResult = results[1];
 
-      const stations =
-        latestResult.status === "fulfilled"
-          ? latestResult.value.stations
-          : [];
+      if (latestResult.status === "rejected") {
+        throw new Error("Unable to retrieve XKDR station observations.");
+      }
+
+      const stations = latestResult.value.stations;
 
       const firewatch =
         fireResult.status === "fulfilled"
           ? fireResult.value
           : null;
 
-      if (latestResult.status === "rejected") {
-        throw new Error("Unable to retrieve XKDR station observations.");
-      }
+      // Choose the station with the newest available PM2.5 reading.
+      const chartStation = stations
+        .filter(
+          (station) =>
+            station.observations["PM2.5"] !== null
+        )
+        .sort(
+          (a, b) =>
+            new Date(
+              b.observations["PM2.5"]!.observed_at
+            ).getTime() -
+            new Date(
+              a.observations["PM2.5"]!.observed_at
+            ).getTime()
+        )[0];
 
-      // Select a station with an actual PM2.5 observation.
-      const chartStation =
-        stations.find(
-          (station) => station.station_id === "site_162"
-        ) ||
-        stations.find(
-          (station) => station.observations["PM2.5"] !== null
-        );
+      let forecast: ForecastData | null = null;
+
+      if (chartStation) {
+        try {
+          forecast = await apiGet<ForecastData>(
+            `/api/forecast?station_id=${encodeURIComponent(
+              chartStation.station_id
+            )}&pollutant=PM2.5`
+          );
+        } catch (err) {
+          forecast = {
+            status: "not_ready",
+            reason: "provider_error",
+            station_id: chartStation.station_id,
+            pollutant: "PM2.5",
+            message:
+              err instanceof Error
+                ? err.message
+                : "Forecast provider is temporarily unavailable.",
+          };
+        }
+      } else {
+        forecast = {
+          status: "not_ready",
+          reason: "no_observations",
+          message:
+            "No PM2.5 station observations are available for forecasting.",
+        };
+      }
 
       const chartObservation =
         chartStation?.observations["PM2.5"];
@@ -320,8 +351,6 @@ export default function Home() {
       let history: HistoryResponse | null = null;
       let historyError: string | null = null;
 
-      // Fetch a genuine seven-day historical window based on
-      // the latest available observation date.
       if (chartStation && chartObservation?.observed_at) {
         const endDate = chartObservation.observed_at.slice(0, 10);
 
@@ -358,17 +387,14 @@ export default function Home() {
         firewatch,
         history,
         historyError,
-        forecast:
+        forecast,
+        performance:
           results[2].status === "fulfilled"
             ? results[2].value
             : null,
-        performance:
+        modelStatus:
           results[3].status === "fulfilled"
             ? results[3].value
-            : null,
-        modelStatus:
-          results[4].status === "fulfilled"
-            ? results[4].value
             : null,
       });
     } catch (err) {
@@ -940,7 +966,7 @@ export default function Home() {
               </div>
             </div>
 
-            {/* FORECAST */}
+                        {/* FORECAST */}
             <div className="forecast-teaser" id="forecast-section">
               <div className="forecast-icon">
                 <Activity size={19} />
@@ -948,12 +974,22 @@ export default function Home() {
 
               <div>
                 <span>LOOKING AHEAD</span>
-                <strong>48-hour forecast</strong>
+                <strong>
+                  {forecastReady
+                    ? "48-hour forecast"
+                    : "Forecast temporarily unavailable"}
+                </strong>
                 <small>
                   {forecastReady
-                    ? "Forecast response available"
+                    ? `${forecastValue!.toFixed(1)} ${
+                        data.forecast?.forecast?.unit ||
+                        data.forecast?.unit ||
+                        "µg/m³"
+                      } · ${
+                        data.forecast?.station_id || "Selected station"
+                      }`
                     : data.forecast?.message ||
-                      "Waiting for fresh compatible observations"}
+                      "Waiting for usable observations from the data provider."}
                 </small>
               </div>
 
