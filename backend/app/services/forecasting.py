@@ -1,4 +1,3 @@
-
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -164,23 +163,26 @@ def predict_pm25_48h(observations):
     for item in observations:
         try:
             timestamp = datetime.fromisoformat(item["observed_at"])
+
             if timestamp.tzinfo is None:
                 timestamp = timestamp.replace(tzinfo=IST)
             else:
                 timestamp = timestamp.astimezone(IST)
 
             value = float(item["value"])
+
             if not np.isfinite(value) or value < 0:
                 continue
 
             valid_observations.append((timestamp, value))
+
         except (KeyError, TypeError, ValueError):
             continue
 
     if not valid_observations:
         raise ValueError("No valid PM2.5 observations are available.")
 
-    latest_timestamp, prediction = max(
+    timestamp, prediction = max(
         valid_observations,
         key=lambda observation: observation[0]
     )
@@ -191,8 +193,9 @@ def predict_pm25_48h(observations):
         "unit": "µg/m³",
         "horizon_hours": 48,
         "prediction_for": (
-            latest_timestamp + timedelta(hours=48)
+            timestamp + timedelta(hours=48)
         ).isoformat(),
-        "input_timestamp": latest_timestamp.isoformat(),
-        "model": "persistence_baseline"
+        "input_timestamp": timestamp.isoformat(),
+        "model": "persistence_baseline",
+        "model_type": "baseline",
     }

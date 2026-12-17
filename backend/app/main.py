@@ -14,7 +14,11 @@ from app.config import API_KEY, MODEL_PATH, ALLOWED_ORIGINS
 
 from app.services.analytics import build_daily_summaries
 from app.services.air_quality import get_stations, fetch_all_latest
-from app.services.aqi import calculate_sub_index, get_aqi_category
+from app.services.aqi import (
+    calculate_sub_index,
+    get_aqi_category,
+    calculate_overall_aqi,
+)
 from app.services.history import fetch_station_history
 
 from app.services.ml_intelligence import (
@@ -694,6 +698,7 @@ def daily_air_quality(
         )
 
 
+
 # --------------------------------------------------
 # AQI
 # --------------------------------------------------
@@ -705,14 +710,12 @@ def air_quality_aqi(
     end: date = Query(...),
 ):
     validate_date_range(start, end)
-
     station = get_station_or_404(station_id)
 
     try:
         pm25 = fetch_station_history(
             station_id, "PM2.5", start, end
         )
-
         pm10 = fetch_station_history(
             station_id, "PM10", start, end
         )
@@ -729,18 +732,22 @@ def air_quality_aqi(
         for day in summaries:
             pollutant_indices = {}
 
-            for pollutant in ["PM2.5", "PM10"]:
+            for pollutant in ("PM2.5", "PM10"):
                 data = day[pollutant]
+                value = data["average"]
 
-                if data["valid_hours"] < 16:
+                if (
+                    data["valid_hours"] < 16
+                    or value is None
+                ):
                     pollutant_indices[pollutant] = {
+                        "average_concentration": value,
                         "sub_index": None,
+                        "category": None,
                         "status": "insufficient_data",
                         "valid_hours": data["valid_hours"],
                     }
                     continue
-
-                value = data["average"]
 
                 sub_index = calculate_sub_index(
                     pollutant,
@@ -751,17 +758,27 @@ def air_quality_aqi(
                     "average_concentration": value,
                     "sub_index": sub_index,
                     "category": get_aqi_category(sub_index),
+                    "status": "calculated",
                     "valid_hours": data["valid_hours"],
                     "freshness": data["freshness"],
                 }
 
+            # CPCB overall AQI requires at least three
+            # valid pollutant sub-indices. We currently
+            # retrieve only two, so never fabricate an AQI.
             results.append({
                 "date": day["date"],
                 "pollutant_sub_indices": pollutant_indices,
                 "overall_aqi": None,
+                "overall_aqi_category": None,
                 "overall_aqi_status": (
                     "insufficient_pollutant_coverage"
                 ),
+                "pollutants_available": [
+                    pollutant
+                    for pollutant, data in pollutant_indices.items()
+                    if data["sub_index"] is not None
+                ],
             })
 
         return {
@@ -776,28 +793,22 @@ def air_quality_aqi(
             "days": len(results),
             "results": results,
             "note": (
-                "Individual PM2.5 and PM10 sub-indices "
-                "are calculated where at least 16 hourly "
-                "observations are available. Overall AQI "
-                "is not reported because the required "
-                "pollutant coverage is unavailable."
+                "PM2.5 and PM10 sub-indices are calculated "
+                "when at least 16 valid hourly observations "
+                "are available. Overall AQI is withheld "
+                "until at least three valid pollutant "
+                "sub-indices are available."
             ),
         }
 
-    except requests.RequestException:
-        logger.exception("AQI data request failed.")
-
+    except Exception:
+        logger.exception(
+            "AQI calculation failed for station %s",
+            station_id,
+        )
         raise HTTPException(
             status_code=502,
-            detail=get_provider_error_response(),
-        )
-
-    except Exception:
-        logger.exception("AQI calculation failed.")
-
-        raise HTTPException(
-            status_code=500,
-            detail="Unable to calculate AQI.",
+            detail="Unable to retrieve AQI history from the provider.",
         )
 
 
