@@ -4059,3 +4059,111 @@ html[data-theme="dark"] .dropdown-panel {
   .human-impact-page-wrap { padding-top: 95px; }
   .human-impact-page-intro h1 { letter-spacing: -1.8px; }
 }
+
+
+/* ATMOSIQ — HUMAN IMPACT FINAL CSS FIX */
+
+/* Dashboard CTA */
+.human-impact-cta {
+  display: grid !important;
+  grid-template-columns: 1.15fr 0.85fr !important;
+  align-items: center !important;
+  gap: 40px !important;
+  min-height: 340px;
+  margin: 35px 0 75px !important;
+  padding: 42px 48px !important;
+  border: 1px solid rgba(255,255,255,.65);
+  border-radius: 18px;
+  background:
+    radial-gradient(circle at 82% 50%, rgba(116,190,190,.18), transparent 42%),
+    rgba(255,255,255,.32);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 12px 35px rgba(35,75,90,.07);
+}
+
+.human-impact-cta-art {
+  justify-self: center;
+  width: min(100%, 270px);
+  min-height: 245px;
+}
+
+/* Dedicated page */
+.human-impact-page-wrap {
+  width: min(1480px, calc(100% - 8vw));
+  margin-inline: auto;
+  padding-top: 38px !important;
+  padding-bottom: 60px;
+}
+
+.human-impact-page-intro {
+  max-width: 950px;
+  margin: 38px 0 42px !important;
+}
+
+.human-impact-page-intro h1 {
+  font-size: clamp(48px, 6vw, 76px) !important;
+  line-height: 1.02 !important;
+  letter-spacing: -3px;
+}
+
+.human-impact-page .human-impact-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  padding: 11px 18px;
+  margin-bottom: 12px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  background: rgba(255,255,255,.18);
+  border: 1px solid rgba(255,255,255,.55);
+  border-radius: 9px;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 4px 18px rgba(40,80,100,.06);
+  transition: all .25s ease;
+}
+
+.human-impact-page .human-impact-back:hover {
+  color: #fff;
+  background: var(--lime);
+  border-color: var(--lime);
+  box-shadow: 0 7px 22px rgba(40,100,110,.2);
+  transform: translateY(-2px);
+}
+
+.human-impact-page .human-impact-back svg {
+  transition: transform .25s ease;
+}
+
+.human-impact-page .human-impact-back:hover svg {
+  transform: translateX(-4px);
+}
+
+.human-impact-page .human-impact-section {
+  margin-top: 32px;
+}
+
+@media (max-width: 760px) {
+  .human-impact-cta {
+    grid-template-columns: 1fr !important;
+    padding: 28px 22px !important;
+    gap: 15px !important;
+  }
+
+  .human-impact-cta-art {
+    width: 190px;
+  }
+
+  .human-impact-page-wrap {
+    width: calc(100% - 32px);
+    padding-top: 28px !important;
+  }
+
+  .human-impact-page-intro h1 {
+    font-size: 43px !important;
+    letter-spacing: -1.8px;
+  }
+}
