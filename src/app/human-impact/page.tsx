@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowLeft, LoaderCircle } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import Header from "@/components/Header";
 import HumanImpactSection from "@/components/HumanImpactSection";
 import { getLatestAirQuality, type LatestStation } from "@/lib/atmosiq-api";
