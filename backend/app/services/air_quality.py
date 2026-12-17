@@ -239,67 +239,118 @@ def _timeout_placeholder(pollutant):
 
 
 def _fetch_all_latest_uncached():
+    """
+    Fetch all configured stations and both pollutants in one XKDR query.
+
+    XKDR supports repeatable station and parameter filters. A single
+    request avoids firing 12 independent requests at the provider and
+    keeps the latest dashboard refresh predictable.
+    """
     stations = get_stations()
-    anchor = get_data_anchor(stations)
 
-    def fetch_one(item):
-        station, pollutant = item
-        try:
-            return fetch_station_pollutant(
-                station["station_id"], pollutant, anchor
+    if not API_KEY:
+        raise RuntimeError("XKDR API key is not configured.")
+
+    now = datetime.now(IST)
+    params = (
+        [("station", station["station_id"]) for station in stations]
+        + [("parameter", pollutant) for pollutant in POLLUTANTS]
+        + [
+            ("start", (now - timedelta(days=LOOKBACK_DAYS)).strftime("%Y-%m-%d")),
+            ("end", now.strftime("%Y-%m-%d")),
+            ("agg", "hourly"),
+            ("format", "csv"),
+        ]
+    )
+
+    latest_by_pair = {}
+    provider_error = None
+
+    try:
+        response = requests.get(
+            f"{XKDR_BASE_URL.rstrip('/')}/measurements",
+            headers={"Authorization": f"Bearer {API_KEY}"},
+            params=params,
+            timeout=(5, 45),
+        )
+        response.raise_for_status()
+
+        if response.text.strip():
+            df = pd.read_csv(StringIO(response.text))
+            required = {
+                "station_id", "parameter_name", "period_start", "mean"
+            }
+
+            if not required.issubset(df.columns):
+                raise ValueError(
+                    "Unexpected XKDR aggregate CSV columns: "
+                    + ", ".join(map(str, df.columns))
+                )
+
+            df["station_id"] = df["station_id"].astype(str)
+            df["parameter_name"] = df["parameter_name"].astype(str)
+            df["period_start"] = pd.to_datetime(
+                df["period_start"], errors="coerce"
             )
-        except Exception as exc:
-            logger.warning(
-                "XKDR latest failed: station=%s pollutant=%s error=%s: %s",
-                station["station_id"],
-                pollutant,
-                type(exc).__name__,
-                exc,
-            )
-            return None
+            df["mean"] = pd.to_numeric(df["mean"], errors="coerce")
+            df = df.dropna(subset=["period_start", "mean"])
+            df = df[df["mean"] >= 0]
+            df = df.sort_values("period_start")
 
-    tasks = [
-        (station, pollutant)
-        for station in stations
-        for pollutant in POLLUTANTS
-    ]
+            for _, row in df.iterrows():
+                key = (row["station_id"], row["parameter_name"])
+                latest_by_pair[key] = row
 
-    # Run provider calls in parallel, with a hard overall deadline so the
-    # request always finishes before Render's proxy gives up.
-    pool = ThreadPoolExecutor(max_workers=MAX_WORKERS)
-    futures = [pool.submit(fetch_one, item) for item in tasks]
-    wait(futures, timeout=OVERALL_DEADLINE_SECONDS)
-
-    observations = []
-
-    for future, (_, pollutant) in zip(futures, tasks):
-        if future.done():
-            observations.append(future.result())
-        else:
-            observations.append(_timeout_placeholder(pollutant))
-
-    pool.shutdown(wait=False, cancel_futures=True)
+    except Exception as exc:
+        provider_error = f"{type(exc).__name__}: {exc}"
+        logger.exception("XKDR batch latest-observations request failed.")
 
     results = []
 
-    for index, station in enumerate(stations):
-        start = index * len(POLLUTANTS)
-        station_observations = {
-            pollutant: observations[start + offset]
-            for offset, pollutant in enumerate(POLLUTANTS)
-        }
+    for station in stations:
+        station_observations = {}
+
+        for pollutant in POLLUTANTS:
+            row = latest_by_pair.get((station["station_id"], pollutant))
+
+            if row is None:
+                station_observations[pollutant] = None
+                continue
+
+            timestamp = row["period_start"].to_pydatetime()
+
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=IST)
+            else:
+                timestamp = timestamp.astimezone(IST)
+
+            station_observations[pollutant] = {
+                "pollutant": pollutant,
+                "value": float(row["mean"]),
+                "unit": "µg/m³",
+                "observed_at": timestamp.isoformat(),
+                "freshness": classify_freshness(timestamp),
+                "source": "XKDR",
+            }
 
         results.append({
             **station,
             "observations": station_observations,
         })
 
+    has_values = any(
+        value is not None
+        for station in results
+        for value in station["observations"].values()
+    )
+
     return {
         "source": "XKDR",
         "retrieved_at": datetime.now(IST).isoformat(),
-        "data_anchor": anchor.isoformat() if anchor else None,
         "stations": results,
         "count": len(results),
+        "data_status": "available" if has_values else "unavailable",
+        "provider_error": provider_error,
     }
 
 
