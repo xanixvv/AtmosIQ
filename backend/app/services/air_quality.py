@@ -28,7 +28,15 @@ FAILURE_CACHE_DURATION = 30
 FETCH_LOCK = threading.Lock()
 MAX_WORKERS = 6
 OVERALL_DEADLINE_SECONDS = 40
-LOOKBACK_DAYS = 7
+LOOKBACK_DAYS = 14
+
+# XKDR is a periodically published archive, not a live feed, so "now" may be
+# past the end of its data. We find the latest date it actually has and
+# anchor every query to that date.
+ANCHOR = {"date": None, "expires_at": 0}
+ANCHOR_TTL = 3600
+ANCHOR_FAILURE_TTL = 60
+ANCHOR_LOCK = threading.Lock()
 
 
 def get_stations():
@@ -71,17 +79,114 @@ def classify_freshness(timestamp):
     return "stale"
 
 
-def fetch_station_pollutant(station_id, pollutant):
+def _candidate_end_dates(today):
+    """Today, then the last day of each of the previous 3 months."""
+    candidates = [today]
+    cursor = today.replace(day=1)
+
+    for _ in range(3):
+        last_day = cursor - timedelta(days=1)
+        candidates.append(last_day)
+        cursor = last_day.replace(day=1)
+
+    return candidates
+
+
+def _probe_latest_date(end_date, station_ids):
+    """Latest date XKDR has data for in the 7 days up to end_date."""
+    response = requests.get(
+        f"{XKDR_BASE_URL}/measurements",
+        headers={"Authorization": f"Bearer {API_KEY}"},
+        params={
+            "station": station_ids,
+            "parameter": "PM2.5",
+            "start": (end_date - timedelta(days=6)).strftime("%Y-%m-%d"),
+            "end": end_date.strftime("%Y-%m-%d"),
+            "agg": "daily",
+            "format": "csv",
+        },
+        timeout=(5, 20),
+    )
+    response.raise_for_status()
+
+    if not response.text.strip():
+        return None
+
+    df = pd.read_csv(StringIO(response.text))
+
+    if df.empty or "period_start" not in df.columns:
+        return None
+
+    periods = pd.to_datetime(df["period_start"], errors="coerce").dropna()
+
+    if periods.empty:
+        return None
+
+    return periods.max().date()
+
+
+def get_data_anchor(stations=None):
+    """
+    Date of the newest data XKDR can return (IST), cached for an hour.
+    Returns None if XKDR could not be queried at all.
+    """
+    if ANCHOR["date"] is not None and time.time() < ANCHOR["expires_at"]:
+        return ANCHOR["date"]
+
+    if ANCHOR["date"] is None and time.time() < ANCHOR["expires_at"]:
+        return None
+
+    with ANCHOR_LOCK:
+        if ANCHOR["date"] is not None and time.time() < ANCHOR["expires_at"]:
+            return ANCHOR["date"]
+
+        if ANCHOR["date"] is None and time.time() < ANCHOR["expires_at"]:
+            return None
+
+        if not API_KEY:
+            return None
+
+        stations = stations or get_stations()
+        station_ids = [item["station_id"] for item in stations]
+        found = None
+
+        for end_date in _candidate_end_dates(datetime.now(IST).date()):
+            try:
+                found = _probe_latest_date(end_date, station_ids)
+            except Exception as exc:
+                logger.warning(
+                    "XKDR anchor probe failed: end=%s error=%s: %s",
+                    end_date,
+                    type(exc).__name__,
+                    exc,
+                )
+                continue
+
+            if found is not None:
+                break
+
+        ANCHOR["date"] = found
+        ANCHOR["expires_at"] = time.time() + (
+            ANCHOR_TTL if found else ANCHOR_FAILURE_TTL
+        )
+
+        if found:
+            logger.info("XKDR data anchor date: %s", found)
+
+        return found
+
+
+def fetch_station_pollutant(station_id, pollutant, anchor=None):
     if not API_KEY:
         raise RuntimeError("XKDR API key is not configured.")
 
-    now = datetime.now(IST)
+    end_date = anchor or datetime.now(IST).date()
 
     params = {
         "station": station_id,
         "parameter": pollutant,
-        "start": (now - timedelta(days=LOOKBACK_DAYS)).strftime("%Y-%m-%d"),
-        "end": (now + timedelta(days=1)).strftime("%Y-%m-%d"),
+        "start": (end_date - timedelta(days=LOOKBACK_DAYS)).strftime("%Y-%m-%d"),
+        "end": end_date.strftime("%Y-%m-%d"),
         "agg": "hourly",
         "format": "csv",
     }
@@ -135,12 +240,13 @@ def _timeout_placeholder(pollutant):
 
 def _fetch_all_latest_uncached():
     stations = get_stations()
+    anchor = get_data_anchor(stations)
 
     def fetch_one(item):
         station, pollutant = item
         try:
             return fetch_station_pollutant(
-                station["station_id"], pollutant
+                station["station_id"], pollutant, anchor
             )
         except Exception as exc:
             logger.warning(
@@ -191,6 +297,7 @@ def _fetch_all_latest_uncached():
     return {
         "source": "XKDR",
         "retrieved_at": datetime.now(IST).isoformat(),
+        "data_anchor": anchor.isoformat() if anchor else None,
         "stations": results,
         "count": len(results),
     }
