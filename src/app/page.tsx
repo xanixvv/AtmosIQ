@@ -287,11 +287,12 @@ export default function Home() {
       const latestResult = results[0];
       const fireResult = results[1];
 
-      if (latestResult.status === "rejected") {
-        throw new Error("Unable to retrieve XKDR station observations.");
-      }
-
-      const stations = latestResult.value.stations;
+      // Keep independent dashboard sections visible when one provider fails.
+      // An XKDR outage must not hide model evaluation or deployment status.
+      const stations =
+        latestResult.status === "fulfilled"
+          ? latestResult.value.stations
+          : [];
 
       const firewatch =
         fireResult.status === "fulfilled"
@@ -338,9 +339,12 @@ export default function Home() {
       } else {
         forecast = {
           status: "not_ready",
-          reason: "no_observations",
-          message:
-            "No PM2.5 station observations are available for forecasting.",
+          reason: latestResult.status === "rejected"
+            ? "provider_error"
+            : "no_observations",
+          message: latestResult.status === "rejected"
+            ? "XKDR station observations are temporarily unavailable. Forecasting will resume when usable observations return."
+            : "No PM2.5 station observations are available for forecasting.",
         };
       }
 
@@ -377,8 +381,9 @@ export default function Home() {
               : "Historical air-quality data is temporarily unavailable.";
         }
       } else {
-        historyError =
-          "No station observation is available to determine the historical date range.";
+        historyError = latestResult.status === "rejected"
+          ? "Historical trends are unavailable while XKDR observations cannot be retrieved."
+          : "No station observation is available to determine the historical date range.";
       }
 
       setData({
@@ -396,6 +401,12 @@ export default function Home() {
             ? results[3].value
             : null,
       });
+
+      if (latestResult.status === "rejected") {
+        setError("Live station readings are temporarily unavailable. Other dashboard sections have loaded independently.");
+      } else if (fireResult.status === "rejected") {
+        setError("Live station readings loaded, but NASA FireWatch is temporarily unavailable.");
+      }
     } catch (err) {
       setError(
         err instanceof Error
