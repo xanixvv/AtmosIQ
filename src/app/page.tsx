@@ -4,7 +4,6 @@
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
 import Header from "@/components/Header";
-import HumanImpactSection from "@/components/HumanImpactSection";
 
 import {
   Activity,
@@ -530,13 +529,17 @@ export default function Home() {
     )[0];
 
   function handleNavigation(label: string) {
+    if (label === "Human Impact") {
+      window.location.href = "/human-impact";
+      return;
+    }
+
     const targets: Record<string, string> = {
       Overview: "overview-section",
       "Live air": "station-overview",
       "Station Network": "station-overview",
       Forecast: "forecast-section",
       FireWatch: "firewatch-section",
-      "Human Impact": "human-impact-section",
       Intelligence: "intelligence-section",
       About: "about-section",
     };
@@ -998,12 +1001,26 @@ export default function Home() {
           </aside>
         </section>
 
-        {/* HUMAN IMPACT & HEALTH INSIGHTS */}
-        <HumanImpactSection
-          stations={data.stations}
-          loading={loading}
-          forecast={data.forecast}
-        />
+        {/* HUMAN IMPACT FEATURE ENTRY */}
+        <section className="human-impact-cta" aria-labelledby="human-impact-title">
+          <div className="human-impact-cta-copy">
+            <span className="section-kicker">02 / PEOPLE, PARTICLES &amp; PUBLIC HEALTH</span>
+            <h2 id="human-impact-title">The air around us. <em>The impact within us.</em></h2>
+            <p>Go beyond environmental readings. Explore how airborne particles interact with the human body, who may be more vulnerable, and how exposure shapes everyday life.</p>
+            <a href="/human-impact" className="human-impact-cta-link">
+              Explore Human Impact <ArrowUpRight size={17} />
+            </a>
+          </div>
+          <div className="human-impact-cta-art" aria-hidden="true">
+            <span className="impact-orbit impact-orbit-one" />
+            <span className="impact-orbit impact-orbit-two" />
+            <span className="impact-particle particle-one" />
+            <span className="impact-particle particle-two" />
+            <span className="impact-particle particle-three" />
+            <Activity size={76} strokeWidth={1} />
+            <small>FROM PARTICLE<br/>TO PERSON</small>
+          </div>
+        </section>
 
         {/* INTELLIGENCE */}
         <section
