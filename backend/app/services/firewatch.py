@@ -212,6 +212,14 @@ def _fetch_fire_detections_uncached(days=1, radius_km=100):
                 "error": f"{type(exc).__name__}: {exc}",
             }
 
+    if not any(
+        status["status"] == "success"
+        for status in source_status.values()
+    ):
+        raise RuntimeError(
+            "All NASA FIRMS satellite feeds are currently unavailable."
+        )
+
     south, north, west, east = bounds
     all_detections = [
         item for item in all_detections
