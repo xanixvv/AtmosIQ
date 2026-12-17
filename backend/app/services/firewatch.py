@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from io import StringIO
-from math import asin, cos, radians, sin, sqrt
+from math import asin, cos, floor, radians, sin, sqrt
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -194,11 +194,30 @@ def _fetch_fire_detections_uncached(days=1, radius_km=100):
     stations = get_stations()
     bounds = _station_bounds(stations, radius_km)
     all_detections = []
+    source_status = {}
 
+    # A temporary outage in one satellite feed must not discard
+    # successful detections from the other feeds.
     for source in FIRMS_SOURCES:
-        all_detections.extend(
-            _fetch_source(source, days, bounds)
-        )
+        try:
+            source_rows = _fetch_source(source, days)
+            source_status[source] = {
+                "status": "success",
+                "rows": len(source_rows),
+            }
+            all_detections.extend(source_rows)
+        except Exception as exc:
+            source_status[source] = {
+                "status": "unavailable",
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+
+    south, north, west, east = bounds
+    all_detections = [
+        item for item in all_detections
+        if south <= item["latitude"] <= north
+        and west <= item["longitude"] <= east
+    ]
 
     # Remove duplicate detections across feeds.
     unique = {}
@@ -276,6 +295,11 @@ def _fetch_fire_detections_uncached(days=1, radius_km=100):
         "source": "NASA FIRMS",
         "retrieved_at": datetime.now(IST).isoformat(),
         "satellite_sources": FIRMS_SOURCES,
+        "source_status": source_status,
+        "available_satellite_sources": [
+            source for source, status in source_status.items()
+            if status["status"] == "success"
+        ],
         "period_days": days,
         "station_radius_km": radius_km,
         "detection_count": len(detections),
@@ -342,7 +366,8 @@ def cluster_hotspots(detections, cluster_radius_km=5.0):
         except (KeyError, TypeError, ValueError):
             continue
 
-    # Union-find: connected detections form one cluster.
+    # Spatial hash on 3D unit-sphere coordinates. This limits distance
+    # checks to nearby grid cells instead of comparing every pair (O(n²)).
     parent = list(range(len(valid)))
 
     def find(index):
@@ -354,34 +379,48 @@ def cluster_hotspots(detections, cluster_radius_km=5.0):
     def union(a, b):
         root_a = find(a)
         root_b = find(b)
-
         if root_a != root_b:
             parent[root_b] = root_a
 
-    for i in range(len(valid)):
-        for j in range(i + 1, len(valid)):
-            first = valid[i]
-            second = valid[j]
+    earth_radius_km = 6371.0
+    cell_size = 2 * sin(cluster_radius_km / (2 * earth_radius_km))
 
-            distance = _distance_km(
-                first["_lat"],
-                first["_lon"],
-                second["_lat"],
-                second["_lon"],
-            )
+    def xyz(item):
+        lat = radians(item["_lat"])
+        lon = radians(item["_lon"])
+        return (
+            cos(lat) * cos(lon),
+            cos(lat) * sin(lon),
+            sin(lat),
+        )
 
-            if distance > cluster_radius_km:
-                continue
+    buckets = {}
 
-            time_a = first["_time"]
-            time_b = second["_time"]
+    for index, item in enumerate(valid):
+        point = xyz(item)
+        cell = tuple(floor(value / cell_size) for value in point)
+        time_value = item["_time"]
 
-            # Do not combine detections separated by more than 24h.
-            if time_a and time_b:
-                if abs((time_a - time_b).total_seconds()) > 86400:
-                    continue
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    neighbor = (cell[0] + dx, cell[1] + dy, cell[2] + dz)
+                    for other_index in buckets.get(neighbor, ()):
+                        other = valid[other_index]
+                        other_time = other["_time"]
 
-            union(i, j)
+                        if time_value and other_time:
+                            if abs((time_value - other_time).total_seconds()) > 86400:
+                                continue
+
+                        distance = _distance_km(
+                            item["_lat"], item["_lon"],
+                            other["_lat"], other["_lon"],
+                        )
+                        if distance <= cluster_radius_km:
+                            union(index, other_index)
+
+        buckets.setdefault(cell, []).append(index)
 
     groups = {}
 
