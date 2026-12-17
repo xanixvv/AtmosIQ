@@ -1,7 +1,6 @@
 
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from concurrent.futures import ThreadPoolExecutor
 from io import StringIO
 import time
 
@@ -150,8 +149,10 @@ def fetch_all_latest(force_refresh=False):
         for pollutant in POLLUTANTS
     ]
 
-    with ThreadPoolExecutor(max_workers=4) as executor:
-        observations = list(executor.map(fetch_one, tasks))
+    observations = []
+
+    for item in tasks:
+        observations.append(fetch_one(item))
 
     results = []
 
