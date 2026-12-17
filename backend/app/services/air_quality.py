@@ -147,7 +147,12 @@ def get_data_anchor(stations=None):
             return None
 
         stations = stations or get_stations()
-        station_ids = [item["station_id"] for item in stations]
+        # Probe one known station only. Sending the entire station list as
+        # repeated query parameters is not needed to discover the archive date
+        # and may be rejected by providers expecting a single station value.
+        station_ids = [stations[0]["station_id"]] if stations else []
+        if not station_ids:
+            return None
         found = None
 
         for end_date in _candidate_end_dates(datetime.now(IST).date()):
@@ -240,12 +245,15 @@ def _timeout_placeholder(pollutant):
 
 def _fetch_all_latest_uncached():
     stations = get_stations()
+    # XKDR publishes periodically rather than as a live stream. Discover
+    # the newest available archive date once, then use it for every station.
+    anchor = get_data_anchor(stations)
 
     def fetch_one(item):
         station, pollutant = item
         try:
             return fetch_station_pollutant(
-                station["station_id"], pollutant
+                station["station_id"], pollutant, anchor=anchor
             )
         except Exception as exc:
             logger.warning(
