@@ -29,4 +29,5 @@ DELAYED_HOURS = 24
 ALLOWED_ORIGINS = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
+    "https://atmos-iq-ten.vercel.app",
 ]
