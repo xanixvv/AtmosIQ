@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from io import StringIO
+import logging
 import time
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -16,6 +17,8 @@ from app.config import (
     DELAYED_HOURS,
 )
 
+logger = logging.getLogger("atmosiq.air_quality")
+
 IST = ZoneInfo("Asia/Kolkata")
 POLLUTANTS = ["PM2.5", "PM10"]
 
@@ -24,7 +27,7 @@ CACHE_DURATION = 300
 FAILURE_CACHE_DURATION = 30
 FETCH_LOCK = threading.Lock()
 MAX_WORKERS = 6
-OVERALL_DEADLINE_SECONDS = 25
+OVERALL_DEADLINE_SECONDS = 40
 LOOKBACK_DAYS = 7
 
 
@@ -87,7 +90,7 @@ def fetch_station_pollutant(station_id, pollutant):
         f"{XKDR_BASE_URL}/measurements",
         headers={"Authorization": f"Bearer {API_KEY}"},
         params=params,
-        timeout=(5, 12),
+        timeout=(5, 25),
     )
     response.raise_for_status()
 
@@ -126,12 +129,8 @@ def fetch_station_pollutant(station_id, pollutant):
 
 
 def _timeout_placeholder(pollutant):
-    return {
-        "pollutant": pollutant,
-        "error": "Provider response timed out.",
-        "value": None,
-        "source": "XKDR",
-    }
+    # The frontend expects a missing reading to be null, not an object.
+    return None
 
 
 def _fetch_all_latest_uncached():
@@ -143,13 +142,15 @@ def _fetch_all_latest_uncached():
             return fetch_station_pollutant(
                 station["station_id"], pollutant
             )
-        except Exception:
-            return {
-                "pollutant": pollutant,
-                "error": "Unable to retrieve this observation.",
-                "value": None,
-                "source": "XKDR",
-            }
+        except Exception as exc:
+            logger.warning(
+                "XKDR latest failed: station=%s pollutant=%s error=%s: %s",
+                station["station_id"],
+                pollutant,
+                type(exc).__name__,
+                exc,
+            )
+            return None
 
     tasks = [
         (station, pollutant)
@@ -197,7 +198,7 @@ def _fetch_all_latest_uncached():
 
 def _has_any_value(result):
     return any(
-        obs.get("value") is not None
+        obs is not None
         for station in result["stations"]
         for obs in station["observations"].values()
     )

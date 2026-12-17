@@ -1,4 +1,3 @@
-
 import logging
 import time
 
@@ -19,8 +18,8 @@ IST = ZoneInfo("Asia/Kolkata")
 
 SUPPORTED_POLLUTANTS = {"PM2.5", "PM10"}
 
-MAX_RETRIES = 3
-REQUEST_TIMEOUT = 45
+MAX_RETRIES = 2
+REQUEST_TIMEOUT = (5, 25)
 
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
