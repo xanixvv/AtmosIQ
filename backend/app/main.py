@@ -75,20 +75,14 @@ app.add_middleware(
 
 
 # --------------------------------------------------
-# LOAD PM10 MODEL
+# LOAD PM10 MODEL — TEMPORARILY DISABLED FOR DIAGNOSTICS
 # --------------------------------------------------
 
 pm10_model = None
 
-try:
-    if MODEL_PATH.exists():
-        pm10_model = joblib.load(MODEL_PATH)
-        logger.info("PM10 forecasting model loaded successfully.")
-    else:
-        logger.warning("PM10 model file not found.")
-
-except Exception:
-    logger.exception("PM10 model loading failed.")
+logger.warning(
+    "PM10 model loading disabled temporarily for crash isolation."
+)
 
 
 # --------------------------------------------------
