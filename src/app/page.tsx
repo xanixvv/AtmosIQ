@@ -157,21 +157,34 @@ type DashboardData = {
   stations: Station[];
   firewatch: FireWatchData | null;
   history: HistoryResponse | null;
+  historyError: string | null;
   forecast: ForecastData | null;
   performance: ModelPerformance | null;
   modelStatus: ModelStatus | null;
 };
+
 
 async function apiGet<T>(endpoint: string): Promise<T> {
   const response = await fetch(`${API_BASE}${endpoint}`, {
     cache: "no-store",
   });
 
+  const body = await response.json().catch(() => null);
+
   if (!response.ok) {
-    throw new Error(`API request failed: ${response.status}`);
+    const detail = body?.detail;
+
+    const message =
+      typeof detail === "string"
+        ? detail
+        : detail?.message ||
+          body?.message ||
+          `API request failed (${response.status}).`;
+
+    throw new Error(message);
   }
 
-  return response.json() as Promise<T>;
+  return body as T;
 }
 
 function formatTime(value?: string | null) {
@@ -246,6 +259,7 @@ export default function Home() {
     history: null,
     forecast: null,
     performance: null,
+    historyError: null,
     modelStatus: null,
   });
 
@@ -290,34 +304,58 @@ export default function Home() {
 
       // Use the newest available station observation to select
       // a real historical date for the chart.
+      
+      // Fetch a genuine seven-day historical window.
       let history: HistoryResponse | null = null;
+      let historyError: string | null = null;
 
-      const chartStation = stations.find(
-        (station) => station.station_id === "site_162"
-      ) || stations.find(
-        (station) => station.observations["PM2.5"]
-      );
+      const chartStation =
+        stations.find(
+          (station) => station.station_id === "site_162"
+        ) ||
+        stations.find(
+          (station) => station.observations["PM2.5"] !== null
+        );
 
       const chartObservation =
         chartStation?.observations["PM2.5"];
 
       if (chartStation && chartObservation?.observed_at) {
-        const date = chartObservation.observed_at.slice(0, 10);
+        const endDate = chartObservation.observed_at.slice(0, 10);
+
+        const startDate = new Date(
+          Date.parse(`${endDate}T00:00:00Z`) -
+            6 * 24 * 60 * 60 * 1000
+        )
+          .toISOString()
+          .slice(0, 10);
 
         try {
           history = await apiGet<HistoryResponse>(
             `/api/air-quality/history?station_id=${chartStation.station_id}` +
-            `&pollutant=PM2.5&start=${date}&end=${date}`
+              `&pollutant=PM2.5&start=${startDate}&end=${endDate}`
           );
-        } catch {
-          history = null;
+
+          if (!history.observations?.length) {
+            historyError =
+              "XKDR returned no historical observations for this date range.";
+          }
+        } catch (err) {
+          historyError =
+            err instanceof Error
+              ? err.message
+              : "Historical air-quality data is temporarily unavailable.";
         }
+      } else {
+        historyError =
+          "No station observation is available to determine the historical date range.";
       }
 
       setData({
         stations,
         firewatch,
         history,
+        historyError,
         forecast:
           results[2].status === "fulfilled"
             ? results[2].value
@@ -385,25 +423,33 @@ export default function Home() {
     )
   ).length;
 
+  
   const chartData = useMemo(() => {
     if (!data.history?.observations) return [];
 
     const observations = data.history.observations;
 
-    const filtered = period === "6H"
-      ? observations.slice(-6)
-      : period === "12H"
-        ? observations.slice(-12)
-        : observations;
+    const filtered =
+      period === "6H"
+        ? observations.slice(-6)
+        : period === "12H"
+          ? observations.slice(-12)
+          : period === "24H"
+            ? observations.slice(-24)
+            : observations;
 
     return filtered.map((item) => ({
       time: new Date(item.observed_at).toLocaleTimeString(
         "en-IN",
-        { hour: "2-digit", minute: "2-digit", hour12: false }
+        {
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }
       ),
       value: item.value,
     }));
-  }, [data.history, period]);
+  }, [data.history, period]); 
 
   const latestHistoryTime =
     data.history?.observations?.length
@@ -490,7 +536,7 @@ export default function Home() {
           </div>
           <div className="snapshot">
             <Clock3 size={12} />
-            DATA RETRIEVED · {formatTime(newestObservation?.observed_at)}
+            LATEST OBSERVATION · {formatTime(newestObservation?.observed_at)}
           </div>
         </div>
 
@@ -743,10 +789,10 @@ export default function Home() {
 
               <div className="trend-number">
                 <strong>
-                  {chartData.length
-                    ? chartData[chartData.length - 1].value.toFixed(1)
-                    : "—"}
-                </strong>
+                {typeof chartData[chartData.length - 1]?.value === "number"
+                  ? chartData[chartData.length - 1].value.toFixed(1)
+                  : "—"}
+              </strong>
 
                 <span>µg/m³ · PM2.5</span>
 
@@ -840,15 +886,18 @@ export default function Home() {
                   <div className="map-loading">
                     {loading
                       ? "Loading historical observations…"
-                      : "No historical observations available."}
+                      : data.historyError ||
+                        "No historical observations available."}
                   </div>
                 )}
               </div>
 
               <div className="chart-note">
-                {data.history
+                {data.history?.observations?.length
                   ? `XKDR HISTORICAL DATA · LAST OBSERVATION ${formatTime(latestHistoryTime)}`
-                  : "HISTORICAL SERIES UNAVAILABLE"}
+                  : data.historyError
+                    ? "XKDR HISTORICAL DATA · TEMPORARILY UNAVAILABLE"
+                    : "HISTORICAL SERIES UNAVAILABLE"}
               </div>
             </div>
 
@@ -947,7 +996,9 @@ export default function Home() {
                     </div>
 
                     <b>
-                      {pm25 ? pm25.value.toFixed(1) : "—"}
+                      {typeof pm25?.value === "number"
+                    ? pm25.value.toFixed(1)
+                    : "—"}
                     </b>
 
                     <span className={`state-tag ${

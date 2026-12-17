@@ -40,17 +40,20 @@ from app.services.gemini_chat import generate_atmosiq_reply
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("atmosiq")
 
-
-# --------------------------------------------------
-# APPLICATION CONFIGURATION
-# --------------------------------------------------
-
 IST = ZoneInfo("Asia/Kolkata")
 
+
+# --------------------------------------------------
+# REQUEST MODELS
+# --------------------------------------------------
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
 
+
+# --------------------------------------------------
+# APPLICATION
+# --------------------------------------------------
 
 app = FastAPI(
     title="AtmosIQ API",
@@ -82,6 +85,127 @@ try:
 
 except Exception:
     logger.exception("PM10 model loading failed.")
+
+
+# --------------------------------------------------
+# SHARED HELPERS
+# --------------------------------------------------
+
+SUPPORTED_POLLUTANTS = {"PM2.5", "PM10"}
+
+
+def get_station_or_404(station_id: str):
+    """
+    Retrieve a monitoring station by its ID.
+
+    Returns 404 if the station does not exist.
+    Returns 502 if station information cannot be retrieved.
+    """
+
+    try:
+        station_list = get_stations()
+
+    except Exception:
+        logger.exception("Unable to retrieve monitoring stations.")
+
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to retrieve monitoring station information.",
+        )
+
+    station = next(
+        (
+            item for item in station_list
+            if item["station_id"] == station_id
+        ),
+        None,
+    )
+
+    if station is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Unknown monitoring station.",
+        )
+
+    return station
+
+
+def validate_pollutant(pollutant: str) -> str:
+    pollutant = pollutant.upper()
+
+    if pollutant not in SUPPORTED_POLLUTANTS:
+        raise HTTPException(
+            status_code=400,
+            detail="Supported pollutants are PM2.5 and PM10.",
+        )
+
+    return pollutant
+
+
+def validate_date_range(start: date, end: date):
+    """
+    Validate historical query dates.
+    """
+
+    today = datetime.now(IST).date()
+
+    if end < start:
+        raise HTTPException(
+            status_code=400,
+            detail="End date must not be before start date.",
+        )
+
+    if (end - start).days > 90:
+        raise HTTPException(
+            status_code=400,
+            detail="Maximum historical query range is 90 days.",
+        )
+
+    if end > today:
+        raise HTTPException(
+            status_code=400,
+            detail="End date cannot be in the future.",
+        )
+
+
+def get_provider_error_response():
+    """
+    Common response for XKDR historical-data failures.
+    """
+
+    return {
+        "status": "unavailable",
+        "source": "XKDR",
+        "reason": "provider_error",
+        "message": (
+            "Historical air-quality data is temporarily "
+            "unavailable from the data provider."
+        ),
+    }
+
+
+def forecast_not_ready(
+    station_id: str,
+    pollutant: str,
+    reason: str,
+    message: str,
+    **extra,
+):
+    """
+    Standard response for forecasts that cannot safely
+    be generated.
+    """
+
+    return {
+        "status": "not_ready",
+        "forecast_available": False,
+        "station_id": station_id,
+        "pollutant": pollutant,
+        "horizon_hours": 48,
+        "reason": reason,
+        "message": message,
+        **extra,
+    }
 
 
 # --------------------------------------------------
@@ -176,6 +300,14 @@ def latest_air_quality(
     except HTTPException:
         raise
 
+    except requests.RequestException:
+        logger.exception("Latest air-quality provider request failed.")
+
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to retrieve air-quality data from XKDR.",
+        )
+
     except Exception:
         logger.exception("Latest air-quality request failed.")
 
@@ -194,48 +326,15 @@ def forecast(
     station_id: str = Query(...),
     pollutant: str = Query(...),
 ):
-    pollutant = pollutant.upper()
+    pollutant = validate_pollutant(pollutant)
 
-    if pollutant not in ["PM10", "PM2.5"]:
-        raise HTTPException(
-            status_code=400,
-            detail="Supported pollutants are PM10 and PM2.5.",
-        )
+    # STEP 1: VALIDATE STATION
 
-    # ----------------------------------------------
-    # VALIDATE STATION
-    # ----------------------------------------------
-
-    try:
-        station_list = get_stations()
-
-    except Exception:
-        logger.exception("Unable to retrieve monitoring stations.")
-
-        raise HTTPException(
-            status_code=502,
-            detail="Unable to retrieve monitoring stations.",
-        )
-
-    station = next(
-        (
-            item for item in station_list
-            if item["station_id"] == station_id
-        ),
-        None,
-    )
-
-    if station is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Unknown monitoring station.",
-        )
+    station = get_station_or_404(station_id)
 
     now = datetime.now(IST)
 
-    # ----------------------------------------------
-    # STEP 1: FETCH POLLUTION HISTORY
-    # ----------------------------------------------
+    # STEP 2: FETCH POLLUTION HISTORY
 
     try:
         observations = fetch_station_history(
@@ -259,20 +358,19 @@ def forecast(
             status_code,
         )
 
-        if status_code == 500 or (
-            status_code is not None and status_code >= 500
-        ):
-            return {
-                "status": "not_ready",
-                "station_id": station_id,
-                "pollutant": pollutant,
-                "horizon_hours": 48,
-                "reason": "provider_error",
-                "message": (
+        if status_code is not None and status_code >= 500:
+            return forecast_not_ready(
+                station_id,
+                pollutant,
+                "provider_error",
+                (
                     "XKDR historical data is temporarily unavailable. "
-                    "A forecast cannot be generated."
+                    "A forecast cannot be generated until the provider "
+                    "returns usable observations."
                 ),
-            }
+                source="XKDR",
+                forecast_available=False,
+            )
 
         raise HTTPException(
             status_code=502,
@@ -286,38 +384,34 @@ def forecast(
             pollutant,
         )
 
-        raise HTTPException(
-            status_code=502,
-            detail="Unable to connect to XKDR historical data provider.",
+        return forecast_not_ready(
+            station_id,
+            pollutant,
+            "provider_connection_error",
+            "Unable to connect to the XKDR historical-data provider.",
+            source="XKDR",
+            forecast_available=False,
         )
 
     except Exception:
-        logger.exception(
-            "Unexpected pollution-history failure."
-        )
+        logger.exception("Unexpected pollution-history failure.")
 
         raise HTTPException(
             status_code=500,
             detail="Unable to process pollution-history data.",
         )
 
-    # ----------------------------------------------
-    # STEP 2: CHECK OBSERVATIONS
-    # ----------------------------------------------
+    # STEP 3: CHECK OBSERVATIONS
 
     if not observations:
-        return {
-            "status": "not_ready",
-            "station_id": station_id,
-            "pollutant": pollutant,
-            "horizon_hours": 48,
-            "reason": "no_observations",
-            "message": "No recent pollution observations are available.",
-        }
+        return forecast_not_ready(
+            station_id,
+            pollutant,
+            "no_observations",
+            "No pollution observations are available for forecasting.",
+        )
 
-    # ----------------------------------------------
-    # STEP 3: VALIDATE DATA FRESHNESS
-    # ----------------------------------------------
+    # STEP 4: VALIDATE OBSERVATIONS AND FRESHNESS
 
     try:
         observations = sorted(
@@ -341,35 +435,29 @@ def forecast(
         ).total_seconds() / 3600
 
         if age_hours < 0 or age_hours > 6:
-            return {
-                "status": "not_ready",
-                "station_id": station_id,
-                "pollutant": pollutant,
-                "horizon_hours": 48,
-                "reason": "stale_observations",
-                "latest_observation": latest_time.isoformat(),
-                "observation_age_hours": round(age_hours, 2),
-                "message": (
+            return forecast_not_ready(
+                station_id,
+                pollutant,
+                "stale_observations",
+                (
                     "Forecast unavailable because the latest "
                     "pollution observation is not sufficiently recent."
                 ),
-            }
+                latest_observation=latest_time.isoformat(),
+                observation_age_hours=round(age_hours, 2),
+            )
 
     except (KeyError, TypeError, ValueError):
         logger.exception("Invalid pollution observation data.")
 
-        return {
-            "status": "not_ready",
-            "station_id": station_id,
-            "pollutant": pollutant,
-            "horizon_hours": 48,
-            "reason": "invalid_observation_data",
-            "message": "Pollution observations could not be validated.",
-        }
+        return forecast_not_ready(
+            station_id,
+            pollutant,
+            "invalid_observation_data",
+            "Pollution observations could not be validated.",
+        )
 
-    # ----------------------------------------------
-    # STEP 4: PM2.5 PERSISTENCE FORECAST
-    # ----------------------------------------------
+    # STEP 5: PM2.5 PERSISTENCE FORECAST
 
     if pollutant == "PM2.5":
 
@@ -377,13 +465,12 @@ def forecast(
             prediction = predict_pm25_48h(observations)
 
         except ValueError as error:
-            return {
-                "status": "not_ready",
-                "station_id": station_id,
-                "pollutant": pollutant,
-                "reason": "invalid_input_data",
-                "message": str(error),
-            }
+            return forecast_not_ready(
+                station_id,
+                pollutant,
+                "invalid_input_data",
+                str(error),
+            )
 
         except Exception:
             logger.exception("PM2.5 forecast calculation failed.")
@@ -393,20 +480,17 @@ def forecast(
                 detail="PM2.5 forecast calculation failed.",
             )
 
-    # ----------------------------------------------
-    # STEP 5: PM10 WEATHER-BASED XGBOOST FORECAST
-    # ----------------------------------------------
+    # STEP 6: PM10 WEATHER-BASED XGBOOST FORECAST
 
     else:
 
         if pm10_model is None:
-            return {
-                "status": "not_ready",
-                "station_id": station_id,
-                "pollutant": pollutant,
-                "reason": "model_unavailable",
-                "message": "PM10 forecasting model is not loaded.",
-            }
+            return forecast_not_ready(
+                station_id,
+                pollutant,
+                "model_unavailable",
+                "PM10 forecasting model is not loaded.",
+            )
 
         try:
             weather = fetch_weather_for_timestamp(
@@ -420,23 +504,26 @@ def forecast(
                 station_id,
             )
 
-            raise HTTPException(
-                status_code=502,
-                detail="Open-Meteo weather provider is unavailable.",
+            return forecast_not_ready(
+                station_id,
+                pollutant,
+                "weather_provider_error",
+                "Weather data is temporarily unavailable.",
+                source="Open-Meteo",
+                latest_observation=latest_time.isoformat(),
             )
 
         if weather is None:
-            return {
-                "status": "not_ready",
-                "station_id": station_id,
-                "pollutant": pollutant,
-                "reason": "weather_unavailable",
-                "latest_observation": latest_time.isoformat(),
-                "message": (
+            return forecast_not_ready(
+                station_id,
+                pollutant,
+                "weather_unavailable",
+                (
                     "Weather data matching the latest pollution "
                     "observation is unavailable."
                 ),
-            }
+                latest_observation=latest_time.isoformat(),
+            )
 
         try:
             prediction = predict_pm10_48h(
@@ -447,13 +534,12 @@ def forecast(
             )
 
         except ValueError as error:
-            return {
-                "status": "not_ready",
-                "station_id": station_id,
-                "pollutant": pollutant,
-                "reason": "invalid_input_data",
-                "message": str(error),
-            }
+            return forecast_not_ready(
+                station_id,
+                pollutant,
+                "invalid_input_data",
+                str(error),
+            )
 
         except Exception:
             logger.exception("PM10 forecast calculation failed.")
@@ -463,12 +549,11 @@ def forecast(
                 detail="PM10 forecast calculation failed.",
             )
 
-    # ----------------------------------------------
-    # STEP 6: SUCCESS RESPONSE
-    # ----------------------------------------------
+    # STEP 7: SUCCESS RESPONSE
 
     return {
         "status": "success",
+        "forecast_available": True,
         "source": "XKDR",
         "station": station,
         "pollutant": pollutant,
@@ -494,45 +579,10 @@ def air_quality_history(
     start: date = Query(...),
     end: date = Query(...),
 ):
-    pollutant = pollutant.upper()
+    pollutant = validate_pollutant(pollutant)
+    validate_date_range(start, end)
 
-    if pollutant not in ["PM10", "PM2.5"]:
-        raise HTTPException(
-            status_code=400,
-            detail="Supported pollutants are PM10 and PM2.5.",
-        )
-
-    if end < start:
-        raise HTTPException(
-            status_code=400,
-            detail="End date must not be before start date.",
-        )
-
-    if (end - start).days > 90:
-        raise HTTPException(
-            status_code=400,
-            detail="Maximum historical query range is 90 days.",
-        )
-
-    if end > datetime.now(IST).date():
-        raise HTTPException(
-            status_code=400,
-            detail="End date cannot be in the future.",
-        )
-
-    station = next(
-        (
-            item for item in get_stations()
-            if item["station_id"] == station_id
-        ),
-        None,
-    )
-
-    if station is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Unknown monitoring station.",
-        )
+    station = get_station_or_404(station_id)
 
     try:
         observations = fetch_station_history(
@@ -554,6 +604,9 @@ def air_quality_history(
             },
             "count": len(observations),
             "observations": observations,
+            "data_status": (
+                "available" if observations else "no_observations"
+            ),
         }
 
     except requests.RequestException:
@@ -561,7 +614,7 @@ def air_quality_history(
 
         raise HTTPException(
             status_code=502,
-            detail="Unable to retrieve historical data from XKDR.",
+            detail=get_provider_error_response(),
         )
 
     except Exception:
@@ -583,39 +636,9 @@ def daily_air_quality(
     start: date = Query(...),
     end: date = Query(...),
 ):
-    today_ist = datetime.now(IST).date()
+    validate_date_range(start, end)
 
-    if end < start:
-        raise HTTPException(
-            status_code=400,
-            detail="End date must not be before start date.",
-        )
-
-    if (end - start).days > 90:
-        raise HTTPException(
-            status_code=400,
-            detail="Maximum query range is 90 days.",
-        )
-
-    if end > today_ist:
-        raise HTTPException(
-            status_code=400,
-            detail="End date cannot be in the future.",
-        )
-
-    station = next(
-        (
-            item for item in get_stations()
-            if item["station_id"] == station_id
-        ),
-        None,
-    )
-
-    if station is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Unknown monitoring station.",
-        )
+    station = get_station_or_404(station_id)
 
     try:
         pm25 = fetch_station_history(
@@ -644,6 +667,9 @@ def daily_air_quality(
             },
             "days": len(summaries),
             "daily_summaries": summaries,
+            "data_status": (
+                "available" if summaries else "no_observations"
+            ),
             "note": (
                 "Daily statistics are calculated from "
                 "available hourly observations. "
@@ -656,7 +682,7 @@ def daily_air_quality(
 
         raise HTTPException(
             status_code=502,
-            detail="Unable to retrieve data from XKDR.",
+            detail=get_provider_error_response(),
         )
 
     except Exception:
@@ -678,39 +704,9 @@ def air_quality_aqi(
     start: date = Query(...),
     end: date = Query(...),
 ):
-    today_ist = datetime.now(IST).date()
+    validate_date_range(start, end)
 
-    if end < start:
-        raise HTTPException(
-            status_code=400,
-            detail="End date must not be before start date.",
-        )
-
-    if (end - start).days > 90:
-        raise HTTPException(
-            status_code=400,
-            detail="Maximum query range is 90 days.",
-        )
-
-    if end > today_ist:
-        raise HTTPException(
-            status_code=400,
-            detail="End date cannot be in the future.",
-        )
-
-    station = next(
-        (
-            item for item in get_stations()
-            if item["station_id"] == station_id
-        ),
-        None,
-    )
-
-    if station is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Unknown monitoring station.",
-        )
+    station = get_station_or_404(station_id)
 
     try:
         pm25 = fetch_station_history(
@@ -783,9 +779,8 @@ def air_quality_aqi(
                 "Individual PM2.5 and PM10 sub-indices "
                 "are calculated where at least 16 hourly "
                 "observations are available. Overall AQI "
-                "is not reported because three pollutants "
-                "are required, including at least one "
-                "particulate pollutant."
+                "is not reported because the required "
+                "pollutant coverage is unavailable."
             ),
         }
 
@@ -794,7 +789,7 @@ def air_quality_aqi(
 
         raise HTTPException(
             status_code=502,
-            detail="Unable to retrieve data from XKDR.",
+            detail=get_provider_error_response(),
         )
 
     except Exception:
