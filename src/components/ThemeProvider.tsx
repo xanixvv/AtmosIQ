@@ -1,10 +1,10 @@
-
 "use client";
 
 import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useSyncExternalStore,
   type ReactNode,
@@ -75,6 +75,13 @@ export default function ThemeProvider({
     getTheme,
     getServerTheme
   );
+
+  // Apply the saved theme whenever the provider mounts or the
+  // preference changes. This keeps full-page navigation in sync
+  // with localStorage before the page is displayed.
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
 
   const toggleTheme = useCallback(() => {
     updateTheme(theme === "dark" ? "light" : "dark");
