@@ -1,4 +1,3 @@
-
 import logging
 import joblib
 import requests
@@ -231,6 +230,58 @@ def health():
         "xkdr_configured": bool(API_KEY),
         "pm10_model_loaded": pm10_model is not None,
     }
+
+
+# --------------------------------------------------
+# DIAGNOSTICS (safe to remove once everything works)
+# --------------------------------------------------
+
+@app.get("/api/debug/xkdr")
+def debug_xkdr():
+    """Make one real XKDR request and report exactly what happened."""
+    import time as _time
+    from app.config import XKDR_BASE_URL, FIRMS_MAP_KEY
+
+    report = {
+        "xkdr_key_set": bool(API_KEY),
+        "xkdr_key_length": len(API_KEY or ""),
+        "firms_key_set": bool(FIRMS_MAP_KEY),
+        "xkdr_base_url": XKDR_BASE_URL,
+    }
+
+    try:
+        station = get_stations()[0]
+    except Exception as exc:
+        report["stations_error"] = f"{type(exc).__name__}: {exc}"
+        return report
+
+    report["station"] = station["station_id"]
+
+    now = datetime.now(IST)
+    started = _time.monotonic()
+
+    try:
+        response = requests.get(
+            f"{XKDR_BASE_URL}/measurements",
+            headers={"Authorization": f"Bearer {API_KEY}"},
+            params={
+                "station": station["station_id"],
+                "parameter": "PM2.5",
+                "start": (now - timedelta(days=3)).strftime("%Y-%m-%d"),
+                "end": (now + timedelta(days=1)).strftime("%Y-%m-%d"),
+                "agg": "hourly",
+                "format": "csv",
+            },
+            timeout=(5, 40),
+        )
+        report["http_status"] = response.status_code
+        report["seconds"] = round(_time.monotonic() - started, 2)
+        report["response_preview"] = response.text[:300]
+    except Exception as exc:
+        report["seconds"] = round(_time.monotonic() - started, 2)
+        report["error"] = f"{type(exc).__name__}: {exc}"
+
+    return report
 
 
 # --------------------------------------------------
