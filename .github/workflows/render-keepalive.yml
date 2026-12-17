@@ -1,0 +1,35 @@
+name: Keep AtmosIQ API awake
+
+on:
+  schedule:
+    # Render Free services spin down after 15 minutes without inbound traffic.
+    # Ping every 10 minutes; GitHub may start scheduled jobs a little late.
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atmosiq-render-keepalive
+  cancel-in-progress: true
+
+jobs:
+  health-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Wake and check Render API
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="https://atmosiq-kthm.onrender.com/api/health"
+          echo "Checking $URL"
+          curl --fail --silent --show-error \
+            --retry 6 \
+            --retry-all-errors \
+            --retry-delay 10 \
+            --max-time 25 \
+            "$URL"
+          echo
+          echo "AtmosIQ API responded successfully."
