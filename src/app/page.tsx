@@ -897,7 +897,7 @@ export default function Home() {
           id="intelligence-section"
         >
           <div>
-            <span className="section-kicker">02 / INTELLIGENCE</span>
+            <span className="section-kicker">03 / INTELLIGENCE</span>
             <h2>
               Signals worth <em>watching.</em>
             </h2>
@@ -1060,7 +1060,7 @@ export default function Home() {
         {/* MODEL PERFORMANCE */}
         <section className="section-heading lower-heading">
           <div>
-            <span className="section-kicker">03 / MACHINE LEARNING</span>
+            <span className="section-kicker">04 / MACHINE LEARNING</span>
             <h2>
               Research meets <em>prediction.</em>
             </h2>

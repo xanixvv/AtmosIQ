@@ -220,9 +220,9 @@ export default function HumanImpactSection({
 
   return (
     <section className="human-impact-section" id="human-impact-section">
-      <div className="human-impact-heading">
+      <div className="section-heading lower-heading">
         <div>
-          <span className="section-kicker">AIR QUALITY &amp; HUMAN IMPACT</span>
+          <span className="section-kicker">02 / AIR QUALITY &amp; HUMAN IMPACT</span>
           <h2>How does the air we breathe <em>affect us?</em></h2>
         </div>
         <p>
