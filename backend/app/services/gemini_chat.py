@@ -1,6 +1,7 @@
 
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor, wait
 
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -546,6 +547,72 @@ def get_firewatch_context() -> dict:
 
 
 # --------------------------------------------------
+# FAST, NON-BLOCKING CONTEXT RETRIEVAL
+# --------------------------------------------------
+
+def get_requested_contexts(air_requested: bool, fire_requested: bool):
+    """
+    Fetch requested data sources concurrently and wait at most five
+    seconds. The chatbot must remain responsive when an upstream
+    provider is slow; the dedicated dashboard endpoints remain unchanged.
+    """
+    air_context = {
+        "status": "not_requested",
+        "message": "Air-quality data was not requested.",
+    }
+    fire_context = {
+        "status": "not_requested",
+        "message": "FireWatch data was not requested.",
+    }
+
+    pool = ThreadPoolExecutor(max_workers=2)
+    futures = {}
+
+    if air_requested:
+        futures["air"] = pool.submit(get_air_quality_context)
+    if fire_requested:
+        futures["fire"] = pool.submit(get_firewatch_context)
+
+    if futures:
+        done, pending = wait(
+            list(futures.values()),
+            timeout=5,
+        )
+
+        for name, future in futures.items():
+            if future in done:
+                try:
+                    result = future.result()
+                except Exception:
+                    logger.exception("%s context retrieval failed", name)
+                    result = {
+                        "status": "unavailable",
+                        "error": "Data source could not be retrieved.",
+                    }
+            else:
+                logger.warning(
+                    "%s context retrieval exceeded 5-second chatbot limit",
+                    name,
+                )
+                result = {
+                    "status": "unavailable",
+                    "error": (
+                        "Data source took too long to respond. "
+                        "Try again shortly; the main dashboard remains available."
+                    ),
+                }
+
+            if name == "air":
+                air_context = result
+            else:
+                fire_context = result
+
+    # Do not hold the HTTP request open for slow upstream calls.
+    pool.shutdown(wait=False, cancel_futures=True)
+    return air_context, fire_context
+
+
+# --------------------------------------------------
 # GENERATE ATMOSIQ RESPONSE
 # --------------------------------------------------
 
@@ -578,32 +645,13 @@ def generate_atmosiq_reply(message: str) -> dict:
     firewatch_requested = needs_firewatch(message)
 
     # ----------------------------------------------
-    # 2. FETCH AIR QUALITY DATA
+    # 2. FETCH REQUESTED DATA SOURCES CONCURRENTLY
     # ----------------------------------------------
 
-    air_quality_context = {
-        "status": "not_requested",
-        "message": (
-            "Air-quality data was not requested."
-        ),
-    }
-
-    if air_quality_requested:
-        air_quality_context = get_air_quality_context()
-
-    # ----------------------------------------------
-    # 3. FETCH FIREWATCH DATA
-    # ----------------------------------------------
-
-    firewatch_context = {
-        "status": "not_requested",
-        "message": (
-            "FireWatch data was not requested."
-        ),
-    }
-
-    if firewatch_requested:
-        firewatch_context = get_firewatch_context()
+    air_quality_context, firewatch_context = get_requested_contexts(
+        air_quality_requested,
+        firewatch_requested,
+    )
 
     # ----------------------------------------------
     # 4. MODEL RESEARCH AND DEPLOYMENT
@@ -740,7 +788,7 @@ IMPORTANT RESPONSE INSTRUCTIONS:
             contents=prompt,
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_INSTRUCTION,
-                max_output_tokens=4096,
+                max_output_tokens=1024,
                 thinking_config=types.ThinkingConfig(
                     thinking_level=types.ThinkingLevel.LOW
                 ),
