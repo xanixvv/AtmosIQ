@@ -281,6 +281,30 @@ def debug_xkdr():
         report["seconds"] = round(_time.monotonic() - started, 2)
         report["error"] = f"{type(exc).__name__}: {exc}"
 
+    # --- NASA FIRMS test (one source, 1 day) ---
+    firms = {}
+    report["firms_test"] = firms
+
+    if not FIRMS_MAP_KEY:
+        firms["error"] = "FIRMS_MAP_KEY is not set on this server."
+        return report
+
+    started = _time.monotonic()
+
+    try:
+        fire_response = requests.get(
+            "https://firms.modaps.eosdis.nasa.gov/api/area/csv/"
+            f"{FIRMS_MAP_KEY}/VIIRS_SNPP_NRT/68.1,6.5,97.5,35.7/1",
+            timeout=(5, 40),
+        )
+        firms["http_status"] = fire_response.status_code
+        firms["seconds"] = round(_time.monotonic() - started, 2)
+        firms["rows"] = max(len(fire_response.text.strip().splitlines()) - 1, 0)
+        firms["response_preview"] = fire_response.text[:200].replace(FIRMS_MAP_KEY, "***")
+    except Exception as exc:
+        firms["seconds"] = round(_time.monotonic() - started, 2)
+        firms["error"] = str(f"{type(exc).__name__}: {exc}").replace(FIRMS_MAP_KEY, "***")
+
     return report
 
 

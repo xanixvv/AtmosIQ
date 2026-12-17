@@ -116,6 +116,14 @@ def _fetch_source(source, days, bounds=None):
     if not response.text.strip():
         return []
 
+    # A bad or missing MAP_KEY returns a plain-text message, not a CSV.
+    # Raise it so the API reports the problem instead of showing "0 detections".
+    if "latitude" not in response.text[:500].lower():
+        raise RuntimeError(
+            "NASA FIRMS returned an unexpected response: "
+            + response.text[:150].strip()
+        )
+
     df = pd.read_csv(
         StringIO(response.text),
         usecols=lambda column: column in KEEP_COLUMNS,
